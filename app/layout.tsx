@@ -3,6 +3,7 @@ import { Inter, Lora, Merriweather, Noto_Sans_Arabic } from 'next/font/google'
 import ClientProviders from '@/components/ClientProviders'
 import TopBar from '@/components/TopBar'
 import BottomNav from '@/components/BottomNav'
+import Footer from '@/components/Footer'
 import SettingsSidebar from '@/components/SettingsSidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SETTINGS_BOOTSTRAP_SCRIPT } from '@/lib/settings-bootstrap'
@@ -86,6 +87,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <div className="flex min-h-screen flex-col">
               <TopBar />
               <main className="flex-1">{children}</main>
+              <Footer />
               <BottomNav />
               <SettingsSidebar />
             </div>

@@ -14,8 +14,12 @@ export type ExploreView = 'structure' | 'chapters' | 'explorer'
 interface StoredBrowseState {
   view?: ExploreView
   volume?: SelectedVolume
-  /** Open categories (chapter grid and tree view), for the volume they belong to. */
-  expanded?: { volume: SelectedVolume; keys: string[] }
+  /**
+   * Open categories (chapter grid and tree view), for the volume they belong
+   * to. Not `expanded`: that field predates default-open categories, and an
+   * empty list in it meant "nothing restored", not "the reader closed them".
+   */
+  openCategories?: { volume: SelectedVolume; keys: string[] }
 }
 
 const STORAGE_PREFIX = 'saadah-book-browse:'
@@ -32,14 +36,11 @@ function readState(key: string): StoredBrowseState {
     const state: StoredBrowseState = {}
     if (VIEWS.includes(parsed.view)) state.view = parsed.view
     if (isVolumeValue(parsed.volume)) state.volume = parsed.volume
-    if (
-      parsed.expanded &&
-      isVolumeValue(parsed.expanded.volume) &&
-      Array.isArray(parsed.expanded.keys)
-    ) {
-      state.expanded = {
-        volume: parsed.expanded.volume,
-        keys: parsed.expanded.keys.filter((k: unknown): k is string => typeof k === 'string'),
+    const open = parsed.openCategories
+    if (open && isVolumeValue(open.volume) && Array.isArray(open.keys)) {
+      state.openCategories = {
+        volume: open.volume,
+        keys: open.keys.filter((k: unknown): k is string => typeof k === 'string'),
       }
     }
     return state
@@ -61,12 +62,12 @@ const sameVolume = (a: SelectedVolume, b: SelectedVolume) => String(a) === Strin
 
 /** The saved open categories, if they were saved for `volume`. */
 export function readExpandedCategories(key: string, volume: SelectedVolume): string[] | null {
-  const expanded = readState(key).expanded
-  return expanded && sameVolume(expanded.volume, volume) ? expanded.keys : null
+  const open = readState(key).openCategories
+  return open && sameVolume(open.volume, volume) ? open.keys : null
 }
 
 export function saveExpandedCategories(key: string, volume: SelectedVolume, keys: string[]) {
-  writeState(key, { expanded: { volume, keys } })
+  writeState(key, { openCategories: { volume, keys } })
 }
 
 interface BrowseState {

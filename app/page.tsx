@@ -58,10 +58,10 @@ export default function Page() {
         truncated={truncated}
       />
 
-      {/* Book grid — same content box as the TopBar, so the logo, "Continue
-          reading" and the grid share a left edge. */}
+      {/* Book grid — wider than the TopBar's frame, with generous margins, so
+          the covers have room on large screens. */}
       {!isSearchableQuery(query) && !filtersOpen && (
-        <section className="mx-auto mt-8 max-w-6xl px-4 pb-12 sm:mt-12 sm:px-6 sm:pb-16">
+        <section className="mx-auto mt-8 max-w-[1800px] px-4 pb-12 sm:mt-12 sm:px-8 sm:pb-16 md:px-16 lg:px-20 xl:px-32">
           <ContinueReading />
 
           <div className="mb-6 flex items-end justify-between gap-3 sm:mb-8">
@@ -75,7 +75,11 @@ export default function Page() {
             <RandomHadithButton />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 gap-y-8 sm:grid-cols-2 sm:gap-8 sm:gap-y-12 md:gap-12 md:gap-y-16 xl:grid-cols-3 xl:gap-x-14">
+          {/* As many columns as fit with each card at least 17.5rem (compact
+              card, below lg) or 21.25rem (large cover, see BookCard) — so a card
+              never gets squeezed until its title and author stack into a narrow
+              column. The container caps this at three columns (two below xl). */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-4 gap-y-8 sm:gap-8 sm:gap-y-12 md:gap-12 md:gap-y-16 lg:grid-cols-[repeat(auto-fill,minmax(21.25rem,1fr))] lg:gap-16 xl:gap-24">
             {books.map((b) => (
               <BookCard key={b.id} book={b} />
             ))}

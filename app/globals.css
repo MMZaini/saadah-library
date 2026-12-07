@@ -137,6 +137,16 @@ html body[data-scroll-locked] {
   overflow: clip !important;
 }
 
+/* ── Page frame ──
+   The content box of the TopBar, shared by the pages that line up with it (book
+   pages, narrators), so the logo and their headings share a left edge. The home
+   book grid is deliberately wider (see app/page.tsx). */
+@layer components {
+  .page-frame {
+    @apply mx-auto max-w-6xl px-4 sm:px-6;
+  }
+}
+
 /* ── Backward-compat utility classes (used across existing components) ── */
 @layer utilities {
   .text-primary {

@@ -181,7 +181,9 @@ export default function TopBar() {
     // a border so the bar is exactly h-14 (3.5rem), which the full-height views
     // (Scans, the narrator PDF) subtract from 100dvh.
     <header className="sticky top-0 z-50 shadow-[0_1px_0_0_var(--border)] backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-6">
+      {/* The site frame (.page-frame in globals.css), shared with the pages that
+          line up with the bar. */}
+      <div className="page-frame flex h-14 items-center gap-3">
         {/* Brand — always the first item so it sits in the same place on every page. */}
         <Link
           href={withBasePath('/')}

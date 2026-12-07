@@ -43,11 +43,31 @@ export function isGenericCategory(categoryKey: string, category: BrowseCategory)
   )
 }
 
+/** "Introduction", "Author's Introduction" — shared by ordering and default-open. */
+const isIntroduction = (categoryKey: string) =>
+  normalizeCategoryName(categoryKey).includes('introduction')
+
 const categoryRank = (key: string) => {
-  const name = key.toLowerCase()
-  if (name.includes('introduction')) return 0
-  if (name.includes('content')) return 1
+  if (isIntroduction(key)) return 0
+  if (key.toLowerCase().includes('content')) return 1
   return 2
+}
+
+/**
+ * The categories a browsing view starts with open. `saved` is the reader's own
+ * choice for this selection, kept as long as it exists (an empty list means
+ * they closed everything) minus keys this structure doesn't have. Without one,
+ * a book that is a single section once an introduction is set aside —
+ * Kitāb al-Muʾmin's one heading, "Introduction" + "Content" — opens in full,
+ * since there is nothing to choose between; anything larger starts closed.
+ */
+export function initialExpandedCategories(
+  structure: BrowseStructure,
+  saved: readonly string[] | null,
+): string[] {
+  const keys = Object.keys(structure)
+  if (saved) return saved.filter((key) => keys.includes(key))
+  return keys.filter((key) => !isIntroduction(key)).length <= 1 ? keys : []
 }
 
 /**

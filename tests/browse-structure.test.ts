@@ -3,7 +3,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildStructureFromHadiths, type BookStructureMap } from '../lib/book-structure'
-import { toBrowseStructure, volumesInSharedCategories } from '../lib/browse-structure'
+import {
+  initialExpandedCategories,
+  toBrowseStructure,
+  volumesInSharedCategories,
+} from '../lib/browse-structure'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -92,5 +96,57 @@ describe('toBrowseStructure', () => {
       'Book of Fasting',
       'Book of Pilgrimage and Its Virtues',
     ])
+  })
+})
+
+describe('initialExpandedCategories', () => {
+  const browse = (volumeIds: string[]) =>
+    toBrowseStructure(
+      volumeIds.length === 1 ? volumeStructure(volumeIds[0]) : mergedStructure(volumeIds),
+      new Map(),
+    )
+  const defaults = (...volumeIds: string[]) => initialExpandedCategories(browse(volumeIds), null)
+
+  it('opens a book that is a single section, titled or generic', () => {
+    expect(defaults('Kitab-al-Mumin-Ahwazi')).toEqual(['The Believer’s Distinctions'])
+    expect(defaults('Al-Kafi-Volume-8-Kulayni')).toEqual(['The Book - Garden (of Flowers)'])
+    expect(defaults('Maani-al-Akhbar-Saduq')).toEqual(['Content'])
+  })
+
+  it('opens an introduction together with the one section it introduces', () => {
+    for (const volumeId of [
+      'Al-Tawhid-Saduq',
+      'Kamil-al-Ziyarat-Qummi',
+      'Kitab-al-Ghayba-Numani',
+      'Kitab-al-Zuhd-Ahwazi',
+      'Uyun-akhbar-al-Rida-Volume-1-Saduq',
+    ]) {
+      expect(defaults(volumeId), volumeId).toEqual(['Introduction', 'Content'])
+    }
+    expect(defaults('Kamal-al-Din-wa-Tamam-al-Nima-Saduq')).toEqual([
+      "Author's Introduction",
+      'The Occultations and the Proofs',
+    ])
+    // ʿUyūn's "All volumes": volume 2's Content merges into volume 1's.
+    expect(defaults(...UYUN)).toEqual(['Introduction', 'Content'])
+  })
+
+  it('leaves books with several sections closed', () => {
+    expect(defaults('Al-Kafi-Volume-1-Kulayni')).toEqual([])
+    expect(defaults('Thawab-al-Amal-wa-iqab-al-Amal-Saduq')).toEqual([])
+    expect(defaults('Nahj-al-Balagha-Radi')).toEqual([])
+    expect(defaults('Man-La-Yahduruh-al-Faqih-Volume-2-Saduq')).toEqual([])
+  })
+
+  it("keeps the reader's own choice, even when they closed everything", () => {
+    const structure = browse(['Uyun-akhbar-al-Rida-Volume-1-Saduq'])
+    expect(initialExpandedCategories(structure, [])).toEqual([])
+    expect(initialExpandedCategories(structure, ['Content'])).toEqual(['Content'])
+    // Keys this structure doesn't have (another volume's, an older dataset's) drop out.
+    expect(initialExpandedCategories(structure, ['Gone', 'Introduction'])).toEqual(['Introduction'])
+  })
+
+  it('opens nothing in an empty structure', () => {
+    expect(initialExpandedCategories({}, null)).toEqual([])
   })
 })

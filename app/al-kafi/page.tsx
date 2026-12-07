@@ -71,7 +71,7 @@ export default function AlKafiPage() {
   return (
     <div>
       {/* Book header */}
-      <section className="mx-auto mt-6 max-w-5xl px-4 sm:px-6">
+      <section className="page-frame mt-6">
         <div className="rounded-lg border border-border bg-surface-1 p-5 sm:p-6">
           <div className="flex items-start gap-5">
             {COVER &&
@@ -109,7 +109,7 @@ export default function AlKafiPage() {
               <p className="mt-1 text-sm text-foreground-muted">
                 By Shaykh Muḥammad b. Yaʿqūb al-Kulaynī
               </p>
-              <p className="mt-3 text-sm leading-relaxed text-foreground-muted">
+              <p className="mt-3 max-w-3xl text-sm leading-relaxed text-foreground-muted">
                 One of the most significant collections of Shīʿī Ḥadīth, compiled over twenty years.
                 Eight volumes covering principles of belief, jurisprudence, and miscellaneous
                 teachings.
@@ -140,7 +140,7 @@ export default function AlKafiPage() {
 
       {/* Volume Explorer / Chapter Tree */}
       {exploreVisible && (
-        <section className="mx-auto mt-6 max-w-5xl px-4 pb-12 sm:px-6">
+        <section className="page-frame mt-6 pb-12">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-foreground">Explore</h2>
             <div className="flex rounded-md border border-border bg-surface-1 p-0.5">

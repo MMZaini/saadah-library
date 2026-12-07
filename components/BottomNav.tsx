@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import { Home, Bookmark, UserSearch, Settings } from 'lucide-react'
 import { LuNotebookPen } from 'react-icons/lu'
 import { stripBasePath, withBasePath } from '@/lib/assets'
+import { isFullScreenToolPath } from '@/lib/full-screen-tools'
 import { useSettings } from '@/lib/settings-context'
 import { useBookmarks } from '@/lib/bookmarks-context'
 import { useNarratorBookmarks } from '@/lib/narrator-bookmarks-context'
@@ -32,8 +33,7 @@ export default function BottomNav() {
   // we keep the bar for navigation but skip the in-flow spacer (the tool already
   // reserves the room). The 4rem here must stay in sync with the nav's h-16.
   const isScansPage = pathname === '/scans' || pathname.startsWith('/scans/')
-  const isNarratorPdfPage = pathname.startsWith('/narrators/') && pathname.endsWith('/pdf')
-  const selfManagedBottomSpace = isScansPage || isNarratorPdfPage
+  const selfManagedBottomSpace = isFullScreenToolPath(pathname)
 
   const isHome = pathname === '/'
   const isBookmarks = pathname === '/bookmarks'

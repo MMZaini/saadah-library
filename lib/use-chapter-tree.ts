@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { bookApi, type Hadith } from './api'
-import { loadBrowseStructure, type BrowseStructure } from './browse-structure'
+import {
+  initialExpandedCategories,
+  loadBrowseStructure,
+  type BrowseStructure,
+} from './browse-structure'
 import { readExpandedCategories, saveExpandedCategories } from './use-book-browse-state'
 import type { SelectedVolume } from './volume-utils'
 
@@ -27,7 +31,8 @@ interface PersistOptions {
  * that volume's category id and chapter id — "All volumes" no longer
  * downloads every volume. Late responses (a previous selection, a previous
  * volume) are dropped. With `persist`, open categories are remembered per book
- * (shared with the chapter grid) and restored when the structure loads.
+ * (shared with the chapter grid) and restored when the structure loads; with
+ * nothing saved, a single-section book opens (see initialExpandedCategories).
  */
 export function useChapterTree(targetVolumeIds: readonly string[], persist?: PersistOptions) {
   const [structure, setStructure] = useState<BrowseStructure>({})
@@ -64,7 +69,8 @@ export function useChapterTree(targetVolumeIds: readonly string[], persist?: Per
     setChapterHadiths([])
     setLoadingChapter(false)
     setChapterError(null)
-    setExpandedCategories(new Set())
+    // Open categories stay with the old tree (kept on screen, dimmed) until the
+    // load replaces both: clearing them first would flash an open book shut.
 
     loadBrowseStructure(volumesKey ? volumesKey.split(',') : [])
       .then((loaded) => {
@@ -74,7 +80,7 @@ export function useChapterTree(targetVolumeIds: readonly string[], persist?: Per
           persistKey && persistVolume !== undefined
             ? readExpandedCategories(persistKey, persistVolume)
             : null
-        if (saved) setExpandedCategories(new Set(saved.filter((key) => key in loaded)))
+        setExpandedCategories(new Set(initialExpandedCategories(loaded, saved)))
       })
       .catch((err) => {
         if (cancelled) return

@@ -32,11 +32,13 @@ export default function BookCard({ book }: { book: Book }) {
         : '#'
 
   // Hover styling is pure CSS (group-hover) — no per-card React state.
+  // Compact (small cover) up to lg, where the home grid can give each card room
+  // for the large cover beside its text; see the grid in app/page.tsx.
   const card = (
     <div
       className={cn(
         'shadow-soft rounded-2xl border border-border bg-surface-1',
-        'flex items-center gap-4 p-4 transition-all duration-300 sm:gap-6 sm:p-6',
+        'flex items-center gap-4 p-4 transition-all duration-300 lg:gap-6 lg:p-6',
         'group-hover:shadow-glow group-hover:-translate-y-0.5 group-hover:bg-surface-2 group-hover:ring-1 group-hover:ring-white/10',
         'cursor-pointer active:scale-95 sm:active:scale-100',
       )}
@@ -47,7 +49,7 @@ export default function BookCard({ book }: { book: Book }) {
         srcSet={`${withBasePath(`${coverThumbBase(book.image)}-160w.webp`)} 160w, ${withBasePath(
           `${coverThumbBase(book.image)}-360w.webp`,
         )} 360w`}
-        sizes="(max-width: 640px) 80px, 144px"
+        sizes="(max-width: 1023px) 80px, 144px"
         alt={`${book.title} cover`}
         width={180}
         height={240}
@@ -55,25 +57,25 @@ export default function BookCard({ book }: { book: Book }) {
         decoding="async"
         className={cn(
           'shadow-book shrink-0 select-none rounded-lg object-contain transition-transform duration-300',
-          'h-28 w-20 sm:h-48 sm:w-36',
-          'group-hover:-translate-x-1 group-hover:scale-105 sm:group-hover:-translate-x-2',
+          'h-28 w-20 lg:h-48 lg:w-36',
+          'group-hover:-translate-x-1 group-hover:scale-105 lg:group-hover:-translate-x-2',
         )}
       />
 
       <div className="min-w-0 flex-1 select-none">
         <h3
-          className="select-none break-words text-lg font-semibold tracking-tight text-foreground sm:text-xl"
+          className="select-none break-words text-lg font-semibold tracking-tight text-foreground lg:text-xl"
           title={book.title}
         >
           {book.title}
         </h3>
         {book.subtitle && (
-          <p className="mt-1 line-clamp-2 select-none text-sm text-foreground-muted sm:line-clamp-none">
+          <p className="mt-1 line-clamp-2 select-none text-sm text-foreground-muted lg:line-clamp-none">
             {book.subtitle}
           </p>
         )}
         {book.author && (
-          <p className="mt-1 line-clamp-2 select-none text-xs text-foreground-faint sm:line-clamp-none sm:text-sm">
+          <p className="mt-1 line-clamp-2 select-none text-xs text-foreground-faint sm:text-sm lg:line-clamp-none">
             {book.author}
           </p>
         )}

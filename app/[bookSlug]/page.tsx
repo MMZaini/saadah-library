@@ -183,7 +183,7 @@ export default function BookPage() {
   return (
     <div>
       {/* Book header */}
-      <section className="mx-auto mt-6 max-w-5xl px-4 sm:px-6">
+      <section className="page-frame mt-6">
         <div className="rounded-lg border border-border bg-surface-1 p-5 sm:p-6">
           <div className="flex items-start gap-5">
             {coverSrc &&
@@ -221,7 +221,7 @@ export default function BookPage() {
                 <p className="mt-1 text-sm text-foreground-muted">{bookInfo.author}</p>
               )}
               {bookInfo.bookDescription && (
-                <p className="mt-3 text-sm leading-relaxed text-foreground-muted">
+                <p className="mt-3 max-w-3xl text-sm leading-relaxed text-foreground-muted">
                   {bookInfo.bookDescription}
                 </p>
               )}
@@ -255,7 +255,7 @@ export default function BookPage() {
 
       {/* Volume Explorer / Chapter Tree */}
       {exploreVisible && (
-        <section className="mx-auto mt-6 max-w-5xl px-4 pb-12 sm:px-6">
+        <section className="page-frame mt-6 pb-12">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-foreground">Explore</h2>
             <div className="flex rounded-md border border-border bg-surface-1 p-0.5">

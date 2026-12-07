@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { thaqalaynApi } from '@/lib/api'
 import {
   countChapters,
+  initialExpandedCategories,
   isGenericCategory,
   loadBrowseStructure,
   type BrowseChapter,
@@ -74,7 +75,9 @@ function ChapterGrid({
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+      {/* A column is added only once each card stays roughly 320px+ wide, so
+          titles don't collapse into narrow, clamped stacks. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-3">
         {items.map(renderCard)}
       </div>
       {!eager && hasMore && (
@@ -172,12 +175,12 @@ export default function VolumeStructure({
     const targetBookIds =
       selectedVolume === 'all' ? volumes.map(volumeIdFor) : [volumeIdFor(selectedVolume)]
 
+    // On a later selection change the old structure stays on screen (dimmed)
+    // with its open categories until the load replaces both together; closing
+    // them first would flash a book that opens by default shut and open again.
     if (pendingExpandedRef.current === undefined) {
       const keys = persistKey ? readExpandedCategories(persistKey, selectedVolume) : null
       pendingExpandedRef.current = keys ? { volume: selectedVolume, keys } : null
-    } else {
-      // The selection really changed: the open categories belonged to the old one.
-      setExpandedCategories(new Set())
     }
 
     // Ignore a response that arrives after the selection has changed again.
@@ -190,10 +193,12 @@ export default function VolumeStructure({
         if (cancelled) return
         const pending = pendingExpandedRef.current
         pendingExpandedRef.current = null
-        const restored =
-          pending && sameVolume(pending.volume, selectedVolume)
-            ? pending.keys.filter((key) => Object.prototype.hasOwnProperty.call(structure, key))
-            : []
+        // Set with the structure, so the first frame (and a restored scroll
+        // position) already has its open grids.
+        const restored = initialExpandedCategories(
+          structure,
+          pending && sameVolume(pending.volume, selectedVolume) ? pending.keys : null,
+        )
         setVolumeSummary(structure)
         setExpandedCategories(new Set(restored))
         if (persistKey) saveExpandedCategories(persistKey, selectedVolume, restored)
