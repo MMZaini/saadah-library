@@ -14,19 +14,14 @@ interface SearchBarProps {
   showFilterButton?: boolean
   filtersOpen?: boolean
   onFilterClick?: () => void
-  /** Tailwind classes for the outer container (e.g. a max-width override). */
+  /** Tailwind classes for the outer container (e.g. its width). */
   className?: string
-  /**
-   * `page` is the large, centered field used in page bodies; `topbar` is the
-   * compact field that lives in the persistent top navigation bar.
-   */
-  variant?: 'page' | 'topbar'
 }
 
 /**
- * Shared search input used by the home, Al-Kāfi, and generic book pages.
- * Owns the input ref, keyboard shortcuts (Ctrl+K / "/"), and the recent-search
- * history dropdown so each page only needs to wire value + onChange.
+ * The persistent search field in the TopBar; each page decides what the query
+ * means. Owns the input ref, keyboard shortcuts (Ctrl+K / "/"), and the
+ * recent-search history dropdown so pages only wire value + onChange.
  */
 export default function SearchBar({
   value,
@@ -37,7 +32,6 @@ export default function SearchBar({
   filtersOpen = false,
   onFilterClick,
   className,
-  variant = 'page',
 }: SearchBarProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const { history, addToHistory, refreshHistory, clearHistory } = useSearchShortcuts(inputRef)
@@ -52,7 +46,6 @@ export default function SearchBar({
     }
   }, [])
 
-  const isTopbar = variant === 'topbar'
   const displayPlaceholder =
     showShortcutHint && !placeholder.includes('Ctrl') ? `${placeholder}  (Ctrl+K)` : placeholder
 
@@ -62,14 +55,10 @@ export default function SearchBar({
   }
 
   return (
-    <div className={cn(isTopbar ? '' : 'mx-auto max-w-2xl px-4 pt-6 sm:px-6', className)}>
+    <div className={className}>
       <div className="relative">
-        <div
-          className={cn(
-            'flex items-center rounded-lg border border-border bg-surface-1 transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring',
-            isTopbar ? 'gap-2 px-2.5 py-1.5' : 'gap-3 px-3.5 py-2.5',
-          )}
-        >
+        {/* Fixed height: the clear / filter buttons must never change the bar's size. */}
+        <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
           <Search className="h-4 w-4 shrink-0 text-foreground-faint" />
           <input
             ref={inputRef}
@@ -112,7 +101,7 @@ export default function SearchBar({
               <X className="h-3.5 w-3.5" />
             </button>
           )}
-          {isTopbar && showFilterButton && (
+          {showFilterButton && (
             <button
               type="button"
               aria-label={filtersOpen ? 'Close hadith filters' : 'Open hadith filters'}

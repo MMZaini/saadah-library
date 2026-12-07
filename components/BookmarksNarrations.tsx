@@ -283,7 +283,7 @@ export default function BookmarksNarrations({
 
       {/* Error */}
       {error && (
-        <div className="border-destructive/30 bg-destructive/10 rounded-lg border p-3">
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3">
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}
@@ -309,19 +309,14 @@ export default function BookmarksNarrations({
                   (b) => b.id === hadith.id && b.bookId === hadith.bookId,
                 )
                 return bookmark ? (
-                  <div key={hadith.bookId + ':' + hadith.id} className="relative">
-                    <div className="absolute -left-3 top-5 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
-                      {idx + 1}
-                    </div>
-                    <div className="ml-6">
-                      <BookmarkedHadithCard
-                        hadith={hadith}
-                        bookmark={bookmark}
-                        showViewChapter={false}
-                        globalNotesVisible={globalNotesVisible}
-                      />
-                    </div>
-                  </div>
+                  <BookmarkedHadithCard
+                    key={hadith.bookId + ':' + hadith.id}
+                    hadith={hadith}
+                    bookmark={bookmark}
+                    position={idx + 1}
+                    showViewChapter={false}
+                    globalNotesVisible={globalNotesVisible}
+                  />
                 ) : null
               })}
             </div>

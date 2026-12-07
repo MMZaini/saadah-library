@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { drawHighlights, underlinePaintRect, type Highlight } from '../../lib/scan-annotations'
+import {
+  drawHighlights,
+  underlinePaintRect,
+  underlineThickness,
+  type Highlight,
+} from '../../lib/scan-annotations'
 
 function recordingContext() {
   const fills: Array<{
@@ -121,6 +126,17 @@ describe('scan annotation rendering', () => {
         underlinePaintRect(preview, width, height, thickness),
       )
     }
+  })
+
+  it('scales underline thickness with the rendered page height', () => {
+    // The export canvas (1500px wide page) and an on-screen backing store of a
+    // different size must give the same stroke relative to the page.
+    expect(underlineThickness(2000)).toBe(5)
+    expect(underlineThickness(4000)).toBe(10)
+    expect(underlineThickness(1200)).toBe(3)
+    // Never thinner than 2 device pixels, even for a tiny preview.
+    expect(underlineThickness(300)).toBe(2)
+    expect(underlineThickness(0)).toBe(2)
   })
 
   it('keeps edge underlines fully visible inside the backing store', () => {

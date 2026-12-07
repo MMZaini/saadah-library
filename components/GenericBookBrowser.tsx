@@ -379,14 +379,14 @@ export default function GenericBookBrowser({
       {loading && (
         <div className="border-theme bg-card shadow-soft rounded-xl border p-12">
           <div className="flex items-center justify-center">
-            <div className="border-primary h-8 w-8 animate-spin rounded-full border-b-2"></div>
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
             <span className="text-muted ml-3">Loading book structure...</span>
           </div>
         </div>
       )}
 
       {error && (
-        <div className="border-destructive/30 bg-destructive/10 rounded-xl border p-4">
+        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4">
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}
@@ -428,10 +428,10 @@ export default function GenericBookBrowser({
                             )
                           }
                           className={cn(
-                            'mb-1 w-full rounded p-2 text-left text-sm transition-colors sm:mb-2',
+                            'mb-1 w-full rounded border border-transparent p-2 text-left text-sm transition-colors sm:mb-2',
                             selectedChapter?.category === displayTitle &&
                               selectedChapter?.chapter === chapterInfo.chapter
-                              ? 'bg-primary/10 text-primary border-primary/20 border'
+                              ? 'border-accent/25 bg-accent/10 text-foreground'
                               : 'hover:bg-card-hover text-secondary',
                           )}
                         >
@@ -482,10 +482,10 @@ export default function GenericBookBrowser({
                                       )
                                     }
                                     className={cn(
-                                      'w-full rounded p-2 text-left text-sm transition-colors',
+                                      'w-full rounded border border-transparent p-2 text-left text-sm transition-colors',
                                       selectedChapter?.category === categoryInfo.category &&
                                         selectedChapter?.chapter === chapterInfo.chapter
-                                        ? 'bg-primary/10 text-primary border-primary/20 border'
+                                        ? 'border-accent/25 bg-accent/10 text-foreground'
                                         : 'hover:bg-card-hover text-secondary',
                                     )}
                                   >
@@ -557,7 +557,7 @@ export default function GenericBookBrowser({
                 <div className="space-y-6 overflow-x-visible lg:max-h-[80vh] lg:overflow-y-auto">
                   {loadingChapter ? (
                     <div className="border-theme bg-card shadow-soft rounded-xl border p-12 text-center">
-                      <div className="border-primary mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-b-2"></div>
+                      <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
                       <p className="text-muted">Loading chapter hadiths...</p>
                     </div>
                   ) : chapterHadiths.length > 0 ? (
@@ -565,6 +565,8 @@ export default function GenericBookBrowser({
                       <HadithCard
                         key={hadith._id ?? `${hadith.bookId ?? bookId}-${hadith.id ?? idx}`}
                         hadith={hadith}
+                        position={idx + 1}
+                        positionLabel={`Hadith ${idx + 1} in this chapter`}
                       />
                     ))
                   ) : (

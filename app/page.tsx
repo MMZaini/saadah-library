@@ -41,7 +41,7 @@ export default function Page() {
   }, [])
 
   return (
-    <div className="min-h-screen">
+    <div>
       {/* Search results (renders nothing when the query is empty) */}
       <SearchInterface
         searchQuery={query}

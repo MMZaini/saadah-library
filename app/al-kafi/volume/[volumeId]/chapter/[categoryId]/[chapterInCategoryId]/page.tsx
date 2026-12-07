@@ -109,6 +109,13 @@ export default function ChapterDetailPage() {
     return () => setChapterInfo(null)
   }, [volumeId, categoryId, chapterInCategoryId, setChapterInfo])
 
+  // Numbers stay the hadith's place in the whole chapter, even while the list
+  // is narrowed by the grading filter or the search field.
+  const chapterPositions = useMemo(
+    () => new Map(hadiths.map((hadith, index) => [hadith, index + 1])),
+    [hadiths],
+  )
+
   const filteredHadiths = useMemo(() => {
     let result = hadiths
     if (gradingFilter.size > 0) {
@@ -143,29 +150,29 @@ export default function ChapterDetailPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="flex min-h-[60vh] items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
           <span className="ml-3 text-sm text-foreground-muted">Loading chapter…</span>
         </div>
-      </main>
+      </div>
     )
   }
 
   if (error) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="hadith-reading-container mx-auto max-w-5xl px-4 py-8 sm:px-6">
-          <div className="border-destructive/30 bg-destructive/10 rounded-lg border p-4">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4">
             <p className="text-sm text-destructive">{error}</p>
           </div>
         </div>
-      </main>
+      </div>
     )
   }
 
   return (
-    <main className="min-h-screen">
+    <div>
       <div className="hadith-reading-container mx-auto max-w-5xl px-4 py-8 sm:px-6">
         {/* Chapter header */}
         {chapterInfo && (
@@ -196,15 +203,14 @@ export default function ChapterDetailPage() {
 
         {/* Hadiths */}
         <div className="space-y-5">
-          {visibleItems.map((hadith, index) => (
-            <div key={hadith._id || hadith.id || index} className="relative">
-              <div className="absolute -left-3 top-5 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
-                {index + 1}
-              </div>
-              <div className="ml-6">
-                <HadithCard hadith={hadith} highlightQuery={searchQuery} />
-              </div>
-            </div>
+          {visibleItems.map((hadith) => (
+            <HadithCard
+              key={hadith._id || hadith.id}
+              hadith={hadith}
+              position={chapterPositions.get(hadith)}
+              positionLabel={`Hadith ${chapterPositions.get(hadith)} in this chapter`}
+              highlightQuery={searchQuery}
+            />
           ))}
         </div>
 
@@ -230,6 +236,6 @@ export default function ChapterDetailPage() {
         </div>
       </div>
       <ScrollToTopButton />
-    </main>
+    </div>
   )
 }

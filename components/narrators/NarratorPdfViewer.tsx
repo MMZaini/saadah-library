@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import {
@@ -63,6 +64,7 @@ export default function NarratorPdfViewer() {
   const [docLoading, setDocLoading] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
+  const viewerRootRef = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(1)
   const loadHandleRef = useRef<ReturnType<typeof loadPdf> | null>(null)
 
@@ -177,14 +179,27 @@ export default function NarratorPdfViewer() {
     : ''
   const pdfRangeLabel = pdfRange ? formatPageRange(pdfRange.pdfStartPage, pdfRange.pdfEndPage) : ''
 
+  // Bring a page into view inside the viewer's own scroll container (both
+  // viewers mark it with data-page-scroll and each page with data-page).
+  const showPage = (page: number) => {
+    setCurrentPage(page)
+    const scroller = viewerRootRef.current?.querySelector<HTMLElement>('[data-page-scroll]')
+    const section = scroller?.querySelector<HTMLElement>(`[data-page="${page}"]`)
+    if (!scroller || !section) return
+    const offset = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    scroller.scrollTo({
+      top: Math.max(0, scroller.scrollTop + offset - 16),
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    })
+  }
+
   const goPrev = () => {
-    if (!canPrev) return
-    setCurrentPage(pageNums[activeIndex - 1])
+    if (canPrev) showPage(pageNums[activeIndex - 1])
   }
 
   const goNext = () => {
-    if (!canNext) return
-    setCurrentPage(pageNums[activeIndex + 1])
+    if (canNext) showPage(pageNums[activeIndex + 1])
   }
 
   if (status === 'loading') {
@@ -204,8 +219,7 @@ export default function NarratorPdfViewer() {
           {status === 'notfound' ? 'Narrator not found' : 'Could not load this narrator'}
         </h1>
         <Button variant="outline" size="sm" asChild>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href="/narrators">Back to narrators</a>
+          <Link href="/narrators">Back to narrators</Link>
         </Button>
       </div>
     )
@@ -220,22 +234,25 @@ export default function NarratorPdfViewer() {
           This narrator points to a volume that does not have a registered PDF.
         </p>
         <Button variant="outline" size="sm" asChild>
-          <a href={`/narrators/${id}`}>Back to entry</a>
+          <Link href={`/narrators/${encodeURIComponent(id)}`}>Back to entry</Link>
         </Button>
       </div>
     )
   }
 
   return (
-    <div className="flex h-[calc(100dvh-7.5rem-env(safe-area-inset-bottom))] flex-col overflow-hidden md:h-[calc(100dvh-3.5rem)]">
+    <div
+      ref={viewerRootRef}
+      className="flex h-[calc(100dvh-7.5rem-env(safe-area-inset-bottom))] flex-col overflow-hidden md:h-[calc(100dvh-3.5rem)]"
+    >
       <div className="flex shrink-0 flex-col gap-3 border-b border-border bg-background px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <div className="mb-1 flex items-center gap-2 text-xs text-foreground-faint">
             <Button variant="ghost" size="sm" className="-ml-2 h-7 gap-1.5 px-2" asChild>
-              <a href={`/narrators/${id}`}>
+              <Link href={`/narrators/${encodeURIComponent(id)}`}>
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Entry
-              </a>
+              </Link>
             </Button>
             <span>{KHOEI_RIJAL_TITLE}</span>
           </div>
@@ -254,10 +271,15 @@ export default function NarratorPdfViewer() {
             className="h-8 w-8"
             onClick={goPrev}
             disabled={!canPrev}
+            title="Previous page"
+            aria-label="Previous page"
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <span className="min-w-[4.5rem] text-center text-sm text-foreground-muted">
+          <span
+            className="min-w-[4.5rem] text-center text-sm tabular-nums text-foreground-muted"
+            aria-live="polite"
+          >
             {currentPage} / {pdfRange.pdfEndPage}
           </span>
           <Button
@@ -266,6 +288,8 @@ export default function NarratorPdfViewer() {
             className="h-8 w-8"
             onClick={goNext}
             disabled={!canNext}
+            title="Next page"
+            aria-label="Next page"
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
@@ -275,6 +299,7 @@ export default function NarratorPdfViewer() {
             className="h-8 w-8"
             onClick={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - ZOOM_STEP).toFixed(2)))}
             title="Zoom out"
+            aria-label="Zoom out"
           >
             <ZoomOut className="h-4 w-4" />
           </Button>
@@ -287,6 +312,7 @@ export default function NarratorPdfViewer() {
             className="h-8 w-8"
             onClick={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + ZOOM_STEP).toFixed(2)))}
             title="Zoom in"
+            aria-label="Zoom in"
           >
             <ZoomIn className="h-4 w-4" />
           </Button>
@@ -300,10 +326,10 @@ export default function NarratorPdfViewer() {
           )}
           {scanUrl && (
             <Button size="sm" className="h-8 gap-1.5" asChild>
-              <a href={scanUrl}>
+              <Link href={scanUrl}>
                 <Highlighter className="h-3.5 w-3.5" />
-                Open in Scan Maker
-              </a>
+                Open in Scans
+              </Link>
             </Button>
           )}
         </div>

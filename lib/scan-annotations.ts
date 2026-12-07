@@ -39,6 +39,19 @@ export interface UnderlinePaintRect {
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
+/** Underline stroke as a fraction of the rendered page height. */
+const UNDERLINE_THICKNESS_RATIO = 0.0025
+const MIN_UNDERLINE_THICKNESS_PX = 2
+
+/**
+ * Underline stroke thickness, in backing-store pixels, for a page rendered
+ * `pageHeightPx` pixels tall. Proportional to the page so an underline keeps the
+ * same weight relative to the text on screen (any zoom/DPR) and in the export.
+ */
+export function underlineThickness(pageHeightPx: number): number {
+  return Math.max(MIN_UNDERLINE_THICKNESS_PX, Math.round(pageHeightPx * UNDERLINE_THICKNESS_RATIO))
+}
+
 /**
  * Resolves an underline to whole backing-store pixels. Rounding both endpoints
  * independently keeps the normalised width stable, while an integer stroke
@@ -78,8 +91,7 @@ export function drawHighlights(
     if (annotation.kind === 'underline') {
       // The rect height is the editable hit area; only its bottom edge is part
       // of the exported annotation.
-      const thickness = Math.max(2, Math.round(height * 0.0025))
-      const rect = underlinePaintRect(annotation, width, height, thickness)
+      const rect = underlinePaintRect(annotation, width, height, underlineThickness(height))
       ctx.globalCompositeOperation = 'source-over'
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h)
     } else {

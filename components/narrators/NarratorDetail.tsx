@@ -1,7 +1,16 @@
 'use client'
 
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Bookmark, BookOpen, Copy, ExternalLink, FileText, Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import {
+  AlertTriangle,
+  Bookmark,
+  BookOpen,
+  Copy,
+  ExternalLink,
+  FileText,
+  Loader2,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -20,6 +29,9 @@ interface NarratorDetailProps {
   // query highlights result names in the sidebar, not the selected entry.
   highlightQuery?: string
   loading?: boolean
+  /** Why the entry could not be loaded; shown instead of the entry. */
+  error?: string | null
+  onRetry?: () => void
   // On the dedicated /narrators/[id] page the entry is already the whole page, so
   // the "open in new tab" affordance is hidden there.
   standalone?: boolean
@@ -115,6 +127,8 @@ export default function NarratorDetail({
   narrator,
   highlightQuery = '',
   loading = false,
+  error = null,
+  onRetry,
   standalone = false,
 }: NarratorDetailProps) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
@@ -192,13 +206,28 @@ export default function NarratorDetail({
     )
   }
 
+  if (error) {
+    return (
+      <div className="rounded-lg border border-border bg-surface-1 p-8 text-center">
+        <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-destructive" />
+        <h2 className="text-base font-semibold text-foreground">Could not load this entry</h2>
+        <p className="mt-1 text-sm text-foreground-muted">{error}</p>
+        {onRetry && (
+          <Button variant="outline" size="sm" className="mt-4" onClick={onRetry}>
+            Try again
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   if (!narrator) {
     return (
-      <div className="bg-surface-1/60 rounded-lg border border-dashed border-border p-8 text-center">
+      <div className="rounded-lg border border-dashed border-border bg-surface-1/60 p-8 text-center">
         <FileText className="mx-auto mb-3 h-8 w-8 text-foreground-faint" />
-        <h2 className="text-base font-semibold text-foreground">Select a narrator</h2>
+        <h2 className="text-base font-semibold text-foreground">No entry selected</h2>
         <p className="mt-1 text-sm text-foreground-muted">
-          Search by Arabic name, then open a result to read the full source entry.
+          Pick a result to read its full source entry here.
         </p>
       </div>
     )
@@ -206,33 +235,22 @@ export default function NarratorDetail({
 
   return (
     <article className="rounded-lg border border-border bg-surface-1 p-4 sm:p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {displayEntryNumber != null && (
-              <Badge variant="outline" className="tabular-nums">
-                #{displayEntryNumber}
-              </Badge>
-            )}
-            <Badge variant="secondary">Vol. {narrator.volumeNumber}</Badge>
-            <Badge variant="outline">
-              {narrator.startPage === narrator.endPage
-                ? `p. ${narrator.startPage}`
-                : `pp. ${narrator.startPage}-${narrator.endPage}`}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {displayEntryNumber != null && (
+            <Badge variant="outline" className="tabular-nums">
+              #{displayEntryNumber}
             </Badge>
-          </div>
-          <h1
-            className="font-arabic text-2xl font-semibold leading-relaxed text-foreground sm:text-3xl"
-            dir="rtl"
-          >
-            {renderHighlighted(cleanNarratorName(narrator.primaryName))}
-          </h1>
-          <p className="mt-1 text-base italic text-foreground-muted sm:text-lg" dir="ltr">
-            {highlightTransliterationToNodes(narrator.transliteratedName, highlightQuery)}
-          </p>
+          )}
+          <Badge variant="secondary">Vol. {narrator.volumeNumber}</Badge>
+          <Badge variant="outline">
+            {narrator.startPage === narrator.endPage
+              ? `p. ${narrator.startPage}`
+              : `pp. ${narrator.startPage}-${narrator.endPage}`}
+          </Badge>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1 sm:shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
           {!standalone && (
             <Button variant="ghost" size="icon" className="h-8 w-8" title="Open in new tab" asChild>
               <a
@@ -247,10 +265,10 @@ export default function NarratorDetail({
           )}
           {pdfViewerUrl && (
             <Button variant="outline" size="sm" className="h-8 gap-1.5" asChild>
-              <a href={pdfViewerUrl}>
+              <Link href={pdfViewerUrl}>
                 <BookOpen className="h-3.5 w-3.5" />
                 PDF
-              </a>
+              </Link>
             </Button>
           )}
           <Button
@@ -287,6 +305,19 @@ export default function NarratorDetail({
                 : 'Source'}
           </Button>
         </div>
+      </div>
+
+      <div className="mt-4 text-right">
+        <h1
+          className="font-arabic text-2xl font-semibold leading-relaxed text-foreground sm:text-3xl"
+          dir="rtl"
+          lang="ar"
+        >
+          {renderHighlighted(cleanNarratorName(narrator.primaryName))}
+        </h1>
+        <p className="mt-1 text-base italic text-foreground-muted sm:text-lg" dir="ltr">
+          {highlightTransliterationToNodes(narrator.transliteratedName, highlightQuery)}
+        </p>
       </div>
 
       <Separator className="my-4" />

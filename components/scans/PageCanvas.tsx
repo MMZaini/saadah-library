@@ -1,18 +1,24 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFPageProxy, RenderTask, PDFDocumentProxy } from '@/lib/pdf-engine'
 import { renderPage, pageDimensions } from '@/lib/pdf-engine'
 import { pdfRenderScheduler, RENDER_PRIORITY } from '@/lib/pdf-render-queue'
 import { isConstrainedDevice } from '@/lib/device'
 import type { Highlight } from '@/lib/scan-export'
+import {
+  reportPdfRenderError,
+  scanViewerFitWidth,
+  SCAN_VIEWER_BASE_SCALE as DISPLAY_BASE_SCALE, // 100% now matches the old 80% view.
+} from '@/lib/scan-viewer'
 import { cn } from '@/lib/utils'
 import HighlightOverlay from './HighlightOverlay'
 
-const CONTAINER_PADDING = 48 // px breathing room around the page
-const MAX_FIT_WIDTH = 1100 // cap page width at zoom = 1 on large screens
-const DISPLAY_BASE_SCALE = 0.8 // 100% now matches the old 80% view.
 const FALLBACK_ASPECT = 1.4 // assumed page height/width before real dims load
+
+// Pages without annotations share one array so memoised pages skip re-rendering
+// while another page's highlight is being dragged.
+const NO_HIGHLIGHTS: Highlight[] = []
 
 // Mobile Safari caps total canvas memory, so on constrained devices we (a) render
 // far fewer pages ahead of the viewport, (b) cap the device-pixel-ratio, and (c)
@@ -59,7 +65,7 @@ interface PageCanvasProps {
   onDeleteHighlight: (id: string) => void
 }
 
-function PageView({
+const PageView = memo(function PageView({
   doc,
   pageNum,
   isActive,
@@ -89,11 +95,16 @@ function PageView({
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const page = await doc.getPage(pageNum)
       try {
-        if (!cancelled) setDims(pageDimensions(page))
-      } finally {
-        page.cleanup()
+        // Rejects if the document is destroyed mid-flight (e.g. switching PDFs).
+        const page = await doc.getPage(pageNum)
+        try {
+          if (!cancelled) setDims(pageDimensions(page))
+        } finally {
+          page.cleanup()
+        }
+      } catch (error) {
+        if (!cancelled) reportPdfRenderError(`reading page ${pageNum} size`, error)
       }
     })()
     return () => {
@@ -101,9 +112,7 @@ function PageView({
     }
   }, [doc, pageNum])
 
-  const fitWidth = containerWidth
-    ? Math.max(1, Math.min(containerWidth - CONTAINER_PADDING, MAX_FIT_WIDTH))
-    : 0
+  const fitWidth = scanViewerFitWidth(containerWidth)
 
   // CSS size follows the live zoom so the page reflows instantly while zooming.
   const display = useMemo(() => {
@@ -172,8 +181,10 @@ function PageView({
           signal: controller.signal,
         },
       )
-      .catch(() => {
-        // Cancelled by a newer render / scroll-away — expected.
+      .catch((error: unknown) => {
+        // Cancelled by a newer render / scroll-away / document teardown is
+        // expected; anything else is a real failure worth surfacing.
+        if (!controller.signal.aborted) reportPdfRenderError(`rendering page ${pageNum}`, error)
       })
 
     return () => controller.abort()
@@ -182,9 +193,10 @@ function PageView({
   return (
     <section
       ref={sectionRef}
+      data-page={pageNum}
       className={cn(
         'relative h-fit transition-shadow',
-        isActive && 'ring-2 ring-zinc-500/70 ring-offset-4 ring-offset-surface-1',
+        isActive && 'ring-2 ring-foreground-muted/60 ring-offset-4 ring-offset-surface-1',
       )}
       style={reserved ? { width: reserved.w, height: reservedHeight } : undefined}
       aria-label={`Page ${pageNum}`}
@@ -211,7 +223,7 @@ function PageView({
       </span>
     </section>
   )
-}
+})
 
 export default function PageCanvas({
   doc,
@@ -264,7 +276,7 @@ export default function PageCanvas({
             renderZoom={renderZoom}
             tool={tool}
             activeColor={activeColor}
-            highlights={highlightsByPage.get(pageNum) ?? []}
+            highlights={highlightsByPage.get(pageNum) ?? NO_HIGHLIGHTS}
             selectedHighlightId={selectedHighlightId}
             onActivate={onActivatePage}
             onAddHighlight={onAddHighlight}

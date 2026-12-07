@@ -1,8 +1,8 @@
 'use client'
 
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { underlinePaintRect } from '@/lib/scan-annotations'
+import { underlinePaintRect, underlineThickness } from '@/lib/scan-annotations'
 import type { Highlight } from '@/lib/scan-export'
 import {
   chooseUnderlineMoveAxis,
@@ -24,12 +24,14 @@ const MIN_DRAW_PX = 6
 const MIN_RESIZE_PX = 12
 const UNDERLINE_HIT_PX = 12
 const AXIS_LOCK_THRESHOLD_PX = 4
-const UNDERLINE_STROKE_CSS_PX = 3
 
+// Every interaction belongs to the primary pointer that started it, so a second
+// finger (or palm) can neither move the draft nor end/commit it.
 type Interaction =
-  | { kind: 'draw'; startX: number; startY: number }
+  | { kind: 'draw'; pointerId: number; startX: number; startY: number }
   | {
       kind: 'move' | 'resize'
+      pointerId: number
       startX: number
       startY: number
       highlight: Highlight
@@ -75,19 +77,26 @@ const UNDERLINE_HANDLE_POSITIONS: {
 ]
 
 interface UnderlineCanvasProps {
-  overlayRef: RefObject<HTMLDivElement | null>
   highlights: Highlight[]
   draft: HighlightRect | null
   draftColor: string
 }
 
-/** Paints draft and committed underline ink through the exact same pixel grid. */
-function UnderlineCanvas({ overlayRef, highlights, draft, draftColor }: UnderlineCanvasProps) {
+/**
+ * Paints draft and committed underline ink through the exact same pixel grid.
+ * Its backing store is the full page at device-pixel ratio, so it is mounted
+ * only on pages that actually have underline ink to show.
+ */
+function UnderlineCanvas({ highlights, draft, draftColor }: UnderlineCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
-    const overlay = overlayRef.current
+    // The overlay is the canvas's DOM parent. Not read via the overlay's ref:
+    // a child's layout effect runs before its parent element's ref is attached,
+    // so on a page that mounts with underlines already present that ref is
+    // still null here and the ink would never paint.
+    const overlay = canvas?.parentElement
     if (!canvas || !overlay) return
 
     const paint = () => {
@@ -103,7 +112,8 @@ function UnderlineCanvas({ overlayRef, highlights, draft, draftColor }: Underlin
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.clearRect(0, 0, width, height)
-      const thickness = Math.max(1, Math.round(UNDERLINE_STROKE_CSS_PX * dpr))
+      // Same page-relative stroke as the exported image (see drawHighlights).
+      const thickness = underlineThickness(height)
 
       for (const highlight of highlights) {
         if (highlight.kind !== 'underline') continue
@@ -129,7 +139,7 @@ function UnderlineCanvas({ overlayRef, highlights, draft, draftColor }: Underlin
       observer.disconnect()
       window.removeEventListener('resize', paint)
     }
-  }, [draft, draftColor, highlights, overlayRef])
+  }, [draft, draftColor, highlights])
 
   return (
     <canvas
@@ -176,6 +186,8 @@ export default function HighlightOverlay({
   }
 
   const beginDraw = (event: React.PointerEvent) => {
+    // A second finger landing mid-gesture must not start (or restart) a draft.
+    if (!event.isPrimary) return
     onActivate(pageNum)
     if (event.button !== 0) return
     if (tool === 'select') {
@@ -185,12 +197,13 @@ export default function HighlightOverlay({
     event.preventDefault()
     const { x, y } = point(event)
     capture(event)
-    interactionRef.current = { kind: 'draw', startX: x, startY: y }
+    interactionRef.current = { kind: 'draw', pointerId: event.pointerId, startX: x, startY: y }
     updateDraft({ x, y, w: 0, h: 0 })
   }
 
   const beginEdit = (event: React.PointerEvent, highlight: Highlight, handle?: ResizeHandle) => {
-    if (tool !== 'select' || event.button !== 0) return
+    // Non-primary pointers bubble on to beginDraw, which ignores them too.
+    if (tool !== 'select' || event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
     event.stopPropagation()
     ;(event.currentTarget.closest('[role="button"]') as HTMLElement | null)?.focus()
@@ -200,6 +213,7 @@ export default function HighlightOverlay({
     capture(event)
     interactionRef.current = {
       kind: handle ? 'resize' : 'move',
+      pointerId: event.pointerId,
       startX: x,
       startY: y,
       highlight,
@@ -209,7 +223,7 @@ export default function HighlightOverlay({
 
   const handlePointerMove = (event: React.PointerEvent) => {
     const interaction = interactionRef.current
-    if (!interaction) return
+    if (!interaction || event.pointerId !== interaction.pointerId) return
     event.preventDefault()
     const { x, y, bounds } = point(event)
     const dx = x - interaction.startX
@@ -252,6 +266,8 @@ export default function HighlightOverlay({
 
   const endInteraction = (event: React.PointerEvent, commit = true) => {
     const interaction = interactionRef.current
+    // Ignore a secondary pointer lifting while the primary is still drawing.
+    if (interaction && event.pointerId !== interaction.pointerId) return
     interactionRef.current = null
     if (commit && interaction?.kind === 'draw') {
       const bounds = overlayRef.current?.getBoundingClientRect()
@@ -289,6 +305,9 @@ export default function HighlightOverlay({
     }
   }
 
+  const underlineDraft = tool === 'underline' ? draft : null
+  const hasUnderlines = highlights.some((highlight) => highlight.kind === 'underline')
+
   // Native drag promotion replaces resize cursors with the browser's no-drop
   // cursor and creates a blank drag payload. Suppress it for the entire editor.
   return (
@@ -309,12 +328,9 @@ export default function HighlightOverlay({
         if (interactionRef.current) endInteraction(event, false)
       }}
     >
-      <UnderlineCanvas
-        overlayRef={overlayRef}
-        highlights={highlights}
-        draft={tool === 'underline' ? draft : null}
-        draftColor={activeColor}
-      />
+      {(underlineDraft || hasUnderlines) && (
+        <UnderlineCanvas highlights={highlights} draft={underlineDraft} draftColor={activeColor} />
+      )}
       {highlights.map((highlight) => {
         const selected = tool === 'select' && selectedHighlightId === highlight.id
         const isUnderline = highlight.kind === 'underline'
@@ -359,7 +375,7 @@ export default function HighlightOverlay({
               {selected && isUnderline && (
                 <span
                   aria-hidden
-                  className="pointer-events-none absolute inset-x-0 -bottom-[4px] h-[11px] rounded-[3px] border border-zinc-900/75 shadow-[0_0_0_1px_rgba(255,255,255,0.85)]"
+                  className="pointer-events-none absolute inset-x-0 -bottom-[4px] h-[11px] rounded-[3px] border border-black/75 shadow-[0_0_0_1px_rgba(255,255,255,0.85)]"
                 />
               )}
               {selected &&
@@ -371,7 +387,7 @@ export default function HighlightOverlay({
                       draggable={false}
                       onPointerDown={(event) => beginEdit(event, highlight, handle)}
                       className={cn(
-                        "absolute h-2.5 w-2.5 rounded-full border border-zinc-300/90 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] after:absolute after:-inset-2 after:content-['']",
+                        "absolute h-2.5 w-2.5 rounded-full border border-black/30 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.35)] after:absolute after:-inset-2 after:content-['']",
                         className,
                       )}
                       style={{ cursor, touchAction: 'none' }}
@@ -391,7 +407,7 @@ export default function HighlightOverlay({
                   event.stopPropagation()
                   onDeleteHighlight(highlight.id)
                 }}
-                className="absolute z-20 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-zinc-900/70 text-zinc-100 shadow-md backdrop-blur-sm transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:border-white/25 hover:bg-zinc-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="absolute z-20 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-background/75 text-foreground shadow-md backdrop-blur-sm transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:border-white/25 hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 style={{
                   left:
                     deletePlacement === 'right'

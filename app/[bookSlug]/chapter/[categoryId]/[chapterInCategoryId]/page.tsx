@@ -92,6 +92,13 @@ export default function GenericChapterDetailPage() {
     return () => setChapterInfo(null)
   }, [bookId, bookSlug, categoryId, chapterInCategoryId, setChapterInfo])
 
+  // Numbers stay the hadith's place in the whole chapter, even while the list
+  // is narrowed by the grading filter or the search field.
+  const chapterPositions = useMemo(
+    () => new Map(hadiths.map((hadith, index) => [hadith, index + 1])),
+    [hadiths],
+  )
+
   const filteredHadiths = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return hadiths
@@ -113,12 +120,12 @@ export default function GenericChapterDetailPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="flex min-h-[60vh] items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
           <span className="ml-3 text-sm text-foreground-muted">Loading chapter…</span>
         </div>
-      </main>
+      </div>
     )
   }
 
@@ -126,18 +133,18 @@ export default function GenericChapterDetailPage() {
 
   if (error) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="hadith-reading-container mx-auto max-w-5xl px-4 py-8 sm:px-6">
-          <div className="border-destructive/30 bg-destructive/10 rounded-lg border p-4">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4">
             <p className="text-sm text-destructive">{error}</p>
           </div>
         </div>
-      </main>
+      </div>
     )
   }
 
   return (
-    <main className="min-h-screen">
+    <div>
       <div className="hadith-reading-container mx-auto max-w-5xl px-4 py-8 sm:px-6">
         {/* Chapter header */}
         {chapterInfo && (
@@ -164,15 +171,14 @@ export default function GenericChapterDetailPage() {
 
         {/* Hadiths */}
         <div className="space-y-5">
-          {visibleItems.map((h, idx) => (
-            <div key={h._id || h.id || idx} className="relative">
-              <div className="absolute -left-3 top-5 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
-                {idx + 1}
-              </div>
-              <div className="ml-6">
-                <HadithCard hadith={h} highlightQuery={searchQuery} />
-              </div>
-            </div>
+          {visibleItems.map((h) => (
+            <HadithCard
+              key={h._id || h.id}
+              hadith={h}
+              position={chapterPositions.get(h)}
+              positionLabel={`Hadith ${chapterPositions.get(h)} in this chapter`}
+              highlightQuery={searchQuery}
+            />
           ))}
         </div>
 
@@ -198,6 +204,6 @@ export default function GenericChapterDetailPage() {
         </div>
       </div>
       <ScrollToTopButton />
-    </main>
+    </div>
   )
 }

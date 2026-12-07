@@ -4,6 +4,8 @@ import { NextRequest } from 'next/server'
 import { describe, expect, it } from 'vitest'
 import { GET as narratorSearchGet } from '../app/api/narrators/search/route'
 import { GET as narratorGet } from '../app/api/narrators/[id]/route'
+import { rankNarratorSearchEntry } from '../lib/data/rijal-server-repository'
+import type { NarratorSearchEntry } from '../lib/data/rijal-types'
 
 function searchRequest(params: Record<string, string>) {
   const query = new URLSearchParams(params).toString()
@@ -95,6 +97,48 @@ describe('GET /api/narrators/search', () => {
       matchedDetails: ['الفاريابي'],
     })
     expect(body.total).toBeLessThanOrEqual(5)
+  })
+
+  it('caps very long queries instead of scanning with them', async () => {
+    const response = await narratorSearchGet(searchRequest({ q: 'أبان '.repeat(2000) }))
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(Array.isArray(body.results)).toBe(true)
+  })
+})
+
+describe('rankNarratorSearchEntry', () => {
+  const entry: NarratorSearchEntry = {
+    id: 'test-1',
+    normalizedName: 'ابان',
+    normalizedAliases: [],
+    searchText: 'ابان',
+    volumeNumber: 1,
+    startPage: 1,
+    transliteratedName: 'Abān',
+    transliteratedAliases: ['Abū Muḥammad'],
+  }
+
+  it('does not treat a query with an empty phonetic key as matching every name', () => {
+    // "h" reduces to an empty phonetic key; it must not prefix-match everything.
+    // (No name below contains a literal "h", so only a phonetic hit could match.)
+    expect(rankNarratorSearchEntry({ ...entry, transliteratedAliases: [] }, 'h')).toBeNull()
+  })
+
+  it('does not match phonetically on queries too short to be specific', () => {
+    // "ab" and "Ayyūb" share the phonetic key "ab"; two typed letters must not match.
+    const ayyub = { ...entry, transliteratedName: 'Ayyūb', transliteratedAliases: [] }
+    expect(rankNarratorSearchEntry(ayyub, 'ab')).toBeNull()
+  })
+
+  it.each([
+    ['ayub', 'Ayyūb'],
+    ['ayoub', 'Ayyūb'],
+    ['nooh', 'Nūḥ'],
+    ['nouh', 'Nūḥ'],
+  ])('still matches the short spelling variant %s phonetically', (query, name) => {
+    const named = { ...entry, transliteratedName: name, transliteratedAliases: [] }
+    expect(rankNarratorSearchEntry(named, query)?.matchType).toBe('exact')
   })
 })
 

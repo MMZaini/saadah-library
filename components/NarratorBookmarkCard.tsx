@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState } from 'react'
 import { Bookmark, BookOpen, ChevronRight, StickyNote } from 'lucide-react'
 import type { NarratorBookmarkData } from '@/lib/narrator-bookmarks-context'
@@ -137,15 +138,14 @@ export default function NarratorBookmarkCard({ bookmark, className }: NarratorBo
       <Separator className="my-3" />
       <div className="flex items-center justify-between text-xs text-foreground-faint">
         <span>Bookmarked: {new Date(bookmark.timestamp).toLocaleDateString()}</span>
-        {/* Raw anchor: /narrators is a clean root route (outside the /read basePath). */}
-        <a
+        <Link
           href={`/narrators/${encodeURIComponent(bookmark.id)}`}
           className="flex items-center gap-0.5 text-foreground-muted transition-colors hover:text-foreground"
         >
           <BookOpen className="h-3 w-3" />
           View Entry
           <ChevronRight className="h-3 w-3" />
-        </a>
+        </Link>
       </div>
     </div>
   )

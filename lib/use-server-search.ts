@@ -95,6 +95,10 @@ export function useServerSearch({
   const [totalMatches, setTotalMatches] = useState(0)
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The query the current `results` answer. Until it catches up with the typed
+  // query the search counts as in progress, so the results view never flashes
+  // "No results" in the render before the search effect has started.
+  const [resultsQuery, setResultsQuery] = useState('')
   const [filterCriteria, setFilterCriteria] = useState<ServerSearchFilterCriteria>({
     gradings: [],
     hasBookScope: false,
@@ -171,6 +175,7 @@ export function useServerSearch({
           const data = await res.json()
           if (!res.ok || data.error) throw new Error(data.error || 'Search failed')
           if (requestSeq !== requestSeqRef.current) return
+          setResultsQuery(trimmed)
           setResults(data.results)
           setTotalMatches(typeof data.total === 'number' ? data.total : data.results.length)
           setTruncated(Boolean(data.truncated))
@@ -183,6 +188,7 @@ export function useServerSearch({
           if (requestSeq !== requestSeqRef.current) return
           if (err instanceof DOMException && err.name === 'AbortError') return
           console.warn('[search] request failed:', err)
+          setResultsQuery(trimmed)
           setResults([])
           setTotalMatches(0)
           setTruncated(false)
@@ -221,6 +227,7 @@ export function useServerSearch({
       runSearch.cancel()
       abortInFlight()
       requestSeqRef.current += 1
+      setResultsQuery('')
       setResults([])
       setTotalMatches(0)
       setTruncated(false)
@@ -242,6 +249,7 @@ export function useServerSearch({
     setFiltersOpen(false)
     setFilterCriteria({ gradings: [], hasBookScope: false, searchModes: [] })
     setQuery('')
+    setResultsQuery('')
     setResults([])
     setTotalMatches(0)
     setTruncated(false)
@@ -251,13 +259,15 @@ export function useServerSearch({
     saveSearchState(null)
   }, [runSearch, abortInFlight, setFiltersOpen, setQuery, setIsSearching, saveSearchState])
 
+  const isPending = trimmedQuery.length > 0 && trimmedQuery !== resultsQuery
+
   return {
     query,
     results,
     totalMatches,
     truncated,
     error,
-    isSearching,
+    isSearching: isSearching || isPending,
     filtersOpen,
     setFiltersOpen,
     setFilterCriteria,

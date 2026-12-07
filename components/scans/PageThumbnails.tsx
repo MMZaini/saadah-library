@@ -6,6 +6,7 @@ import type { PDFDocumentProxy } from '@/lib/pdf-engine'
 import { renderPage, scaleForWidth } from '@/lib/pdf-engine'
 import { pdfRenderScheduler, RENDER_PRIORITY } from '@/lib/pdf-render-queue'
 import { buildScanPageImageUrl } from '@/lib/scan-image'
+import { reportPdfRenderError } from '@/lib/scan-viewer'
 import { cn } from '@/lib/utils'
 
 const THUMB_WIDTH = 132 // render target width in CSS px (DPR-independent; small = fast)
@@ -70,8 +71,12 @@ function Thumbnail({
         },
         { priority: RENDER_PRIORITY.thumbnail, signal: controller.signal },
       )
-      .catch(() => {
-        // Aborted (scrolled away) or render cancelled — expected, ignore.
+      .catch((error: unknown) => {
+        // Aborted (scrolled away), render cancelled or document destroyed is
+        // expected; anything else is a real failure worth surfacing.
+        if (!controller.signal.aborted) {
+          reportPdfRenderError(`rendering thumbnail ${pageNum}`, error)
+        }
       })
 
     return () => controller.abort()
@@ -86,10 +91,11 @@ function Thumbnail({
         className={cn(
           'group relative block h-full w-full overflow-hidden rounded-md border bg-white transition-colors',
           isCurrent
-            ? 'border-zinc-500 ring-2 ring-zinc-500/70'
-            : 'border-border hover:border-zinc-400',
+            ? 'border-foreground-muted ring-2 ring-foreground-muted/60'
+            : 'border-border hover:border-foreground-muted/60',
         )}
         title={`Page ${pageNum}`}
+        aria-label={`Open page ${pageNum}`}
       >
         {imagePdfPath ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -111,19 +117,25 @@ function Thumbnail({
         )}
       </button>
 
+      {/* 32px hit area around a 24px visual checkbox. */}
       <button
         type="button"
         onClick={(event) => onToggleSelect(pageNum, event.shiftKey)}
         aria-pressed={isSelected}
         aria-label={isSelected ? `Deselect page ${pageNum}` : `Select page ${pageNum}`}
-        className={cn(
-          'absolute left-2 top-2 flex h-6 w-6 items-center justify-center rounded-md border shadow-sm transition-colors',
-          isSelected
-            ? 'border-zinc-500 bg-zinc-600 text-white'
-            : 'border-zinc-400 bg-zinc-100/95 text-transparent hover:border-zinc-500 hover:bg-zinc-200',
-        )}
+        className="group/check absolute left-1 top-1 flex h-8 w-8 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <Check className="h-3.5 w-3.5" strokeWidth={3} />
+        <span
+          aria-hidden
+          className={cn(
+            'flex h-6 w-6 items-center justify-center rounded-md border shadow-sm transition-colors',
+            isSelected
+              ? 'border-accent bg-accent text-accent-foreground'
+              : 'border-foreground-muted/70 bg-background/70 text-transparent group-hover/check:border-foreground group-hover/check:bg-background/90',
+          )}
+        >
+          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+        </span>
       </button>
 
       <span className="pointer-events-none absolute bottom-1 right-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white">

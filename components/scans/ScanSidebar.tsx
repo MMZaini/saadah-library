@@ -71,8 +71,8 @@ function UploadDropzone({ onUploadPdf }: Pick<ScanSidebarProps, 'onUploadPdf'>) 
       className={cn(
         'mb-3 flex cursor-pointer items-center gap-3 rounded-lg border border-dashed p-3 text-left transition-colors',
         dragging
-          ? 'border-zinc-400 bg-surface-2'
-          : 'border-zinc-500/40 bg-surface-1 hover:border-zinc-400 hover:bg-surface-2',
+          ? 'border-accent bg-surface-2'
+          : 'border-foreground-muted/40 bg-surface-1 hover:border-foreground-muted hover:bg-surface-2',
       )}
     >
       <input
@@ -85,7 +85,7 @@ function UploadDropzone({ onUploadPdf }: Pick<ScanSidebarProps, 'onUploadPdf'>) 
           event.currentTarget.value = ''
         }}
       />
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-zinc-500/40 bg-background text-foreground-muted">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-foreground-muted/40 bg-background text-foreground-muted">
         <Upload className="h-4 w-4" />
       </span>
       <span className="min-w-0">
@@ -156,7 +156,7 @@ function BookBrowser({
                         type="button"
                         onClick={() => onSelectVolume(book, volume)}
                         className={cn(
-                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
+                          'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors',
                           volume.path === activePath
                             ? 'bg-accent/15 text-accent'
                             : 'text-foreground-muted hover:bg-surface-2 hover:text-foreground',
@@ -210,7 +210,7 @@ export default function ScanSidebar(props: ScanSidebarProps) {
         <button
           type="button"
           onClick={onChangePdf}
-          className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-foreground-muted transition-colors hover:text-foreground"
+          className="-ml-2 mb-1 inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground-muted transition-colors hover:bg-surface-2 hover:text-foreground"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
           Change PDF

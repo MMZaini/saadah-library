@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import { Hadith } from './api'
 import { stripArabicFootnoteMarkers, stripEnglishFootnoteMarkers } from './footnote-markers'
 import { isQuotaExceededError } from './utils'
@@ -53,6 +53,11 @@ const MAX_PREVIEW_LENGTH = 200 // Preview text length
 
 export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   const [bookmarks, setBookmarks] = useState<BookmarkData[]>([])
+  // Latest list, for work that must return a result synchronously (import).
+  const bookmarksRef = useRef(bookmarks)
+  useEffect(() => {
+    bookmarksRef.current = bookmarks
+  }, [bookmarks])
   const [isHydrated, setIsHydrated] = useState(false)
 
   // Load bookmarks from localStorage on mount
@@ -174,11 +179,12 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const importBookmarks = useCallback((importedBookmarks: BookmarkData[]) => {
-    let imported = 0
-    let duplicates = 0
-    setBookmarks((prev) => {
+    // Pure merge: run once on the current list for the counts the caller shows,
+    // and again inside the state updater (which React may call later or twice).
+    const merge = (prev: BookmarkData[]) => {
+      let duplicates = 0
       const existingKeys = new Set(prev.map((bookmark) => `${bookmark.bookId}::${bookmark.id}`))
-      const newBookmarks = []
+      const newBookmarks: BookmarkData[] = []
       for (const bookmark of importedBookmarks) {
         const key = `${bookmark.bookId}::${bookmark.id}`
         if (existingKeys.has(key)) {
@@ -200,14 +206,19 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
               arabicPreview: bookmark.arabicPreview || undefined,
               notes: bookmark.notes || undefined,
             })
-            imported++
             existingKeys.add(key)
           }
         }
       }
       const updated = [...newBookmarks, ...prev]
-      return updated.length > MAX_BOOKMARKS ? updated.slice(0, MAX_BOOKMARKS) : updated
-    })
+      return {
+        updated: updated.length > MAX_BOOKMARKS ? updated.slice(0, MAX_BOOKMARKS) : updated,
+        imported: newBookmarks.length,
+        duplicates,
+      }
+    }
+    const { imported, duplicates } = merge(bookmarksRef.current)
+    setBookmarks((prev) => merge(prev).updated)
     return { imported, duplicates }
   }, [])
 

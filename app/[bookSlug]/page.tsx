@@ -152,17 +152,17 @@ export default function BookPage() {
 
   if (state.loading) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="flex min-h-[60vh] items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-foreground-muted" />
         </div>
-      </main>
+      </div>
     )
   }
 
   if (state.error || !state.bookInfo) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="flex min-h-[60vh] items-center justify-center">
           <div className="text-center">
             <p className="mb-4 text-destructive">{state.error || 'Book not found'}</p>
@@ -171,7 +171,7 @@ export default function BookPage() {
             </Button>
           </div>
         </div>
-      </main>
+      </div>
     )
   }
 
@@ -226,7 +226,7 @@ export default function BookPage() {
   ]
 
   return (
-    <main className="min-h-screen">
+    <div>
       {/* Book header */}
       <section className="mx-auto mt-6 max-w-5xl px-4 sm:px-6">
         <div className="rounded-lg border border-border bg-surface-1 p-5 sm:p-6">
@@ -364,6 +364,6 @@ export default function BookPage() {
           </Suspense>
         </section>
       )}
-    </main>
+    </div>
   )
 }

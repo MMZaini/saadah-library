@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NextRequest } from 'next/server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { rasterizePageToWebp } from '../../lib/data/scan-raster'
+import { rasterizePageToWebp, ScanPageNotFoundError } from '../../lib/data/scan-raster'
 import { GET as scanPageGet } from '../../app/api/scan-page/route'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -57,13 +57,22 @@ describe('scan page rasterizer', () => {
     expect(webp.length).toBeGreaterThan(5_000)
   }, 120_000)
 
-  it('clamps out-of-range page numbers instead of failing', async () => {
-    const webp = await rasterizePageToWebp({
-      pdfUrl: `${origin}${SCAN_PDF}`,
-      page: 999_999,
-      width: 280,
-    })
-    expect(webp.subarray(8, 12).toString('ascii')).toBe('WEBP')
+  it('rejects out-of-range page numbers instead of clamping them', async () => {
+    await expect(
+      rasterizePageToWebp({ pdfUrl: `${origin}${SCAN_PDF}`, page: 999_999, width: 280 }),
+    ).rejects.toBeInstanceOf(ScanPageNotFoundError)
+  }, 120_000)
+})
+
+describe('GET /api/scan-page out-of-range pages', () => {
+  it('returns an uncached 404 for a page past the end of the PDF', async () => {
+    // Built on the local test server's origin so the route fetches the PDF from it.
+    const request = new NextRequest(
+      `${origin}/api/scan-page?pdf=${encodeURIComponent(SCAN_PDF)}&page=999999&w=280`,
+    )
+    const response = await scanPageGet(request)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
   }, 120_000)
 })
 

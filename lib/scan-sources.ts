@@ -21,12 +21,6 @@ export interface ScanBook {
   volumes: ScanVolume[]
 }
 
-export interface CoverOption {
-  bookId: string
-  title: string
-  cover: string
-}
-
 // Ordered, de-duplicated list of physical PDF paths for a logical book. Handles
 // multi-volume books (via book config volume sets) plus the extra physical
 // volumes tracked in EXTRA_BOOK_PDF_PATHS, and tolerates missing volumes (e.g.
@@ -77,14 +71,3 @@ export const SCAN_BOOKS: ScanBook[] = books
     return { bookId, title: book.title, author: book.author, cover: book.image, volumes }
   })
   .filter((entry): entry is ScanBook => entry !== null)
-
-// Covers offered in the collage cover-override picker.
-export const COVER_OPTIONS: CoverOption[] = SCAN_BOOKS.map((book) => ({
-  bookId: book.bookId,
-  title: book.title,
-  cover: book.cover,
-}))
-
-export function getScanBookByPath(path: string): ScanBook | undefined {
-  return SCAN_BOOKS.find((book) => book.volumes.some((volume) => volume.path === path))
-}

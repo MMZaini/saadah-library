@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Search, UserSearch } from 'lucide-react'
 import { useNarratorBookmarks } from '@/lib/narrator-bookmarks-context'
 import { cleanNarratorName } from '@/lib/data/rijal-display'
@@ -40,8 +41,7 @@ export default function BookmarksNarrators({
           Open a narrator entry and tap Save to keep it here.
         </p>
         <Button asChild>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href="/narrators">Search narrators</a>
+          <Link href="/narrators">Search narrators</Link>
         </Button>
       </div>
     )

@@ -120,17 +120,17 @@ export default function HadithPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="flex min-h-[60vh] items-center justify-center">
           <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
         </div>
-      </main>
+      </div>
     )
   }
 
   if (error || !hadith) {
     return (
-      <main className="min-h-screen">
+      <div>
         <div className="hadith-reading-container mx-auto max-w-4xl px-4 py-8 sm:px-6">
           <button
             onClick={handleBackClick}
@@ -152,12 +152,12 @@ export default function HadithPage() {
             </div>
           </div>
         </div>
-      </main>
+      </div>
     )
   }
 
   return (
-    <main className="min-h-screen">
+    <div>
       <div className="hadith-reading-container mx-auto max-w-4xl px-4 py-8 sm:px-6">
         <button
           onClick={handleBackClick}
@@ -180,15 +180,18 @@ export default function HadithPage() {
           )}
         </div>
 
-        <div className="relative">
-          <div className="absolute -left-3 top-5 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground">
-            1
-          </div>
-          <div className="ml-6">
-            <HadithCard hadith={hadith} showViewChapter={false} highlightQuery={query} />
-          </div>
-        </div>
+        <HadithCard
+          hadith={hadith}
+          showViewChapter={false}
+          highlightQuery={query}
+          position={chapterPosition?.index}
+          positionLabel={
+            chapterPosition
+              ? `Hadith ${chapterPosition.index} of ${chapterPosition.total} in this chapter`
+              : undefined
+          }
+        />
       </div>
-    </main>
+    </div>
   )
 }

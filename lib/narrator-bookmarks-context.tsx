@@ -1,7 +1,8 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react'
+import { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import type { NarratorEntry } from '@/lib/data/rijal-types'
+import { isQuotaExceededError } from '@/lib/utils'
 
 // Check localStorage availability (mirrors bookmarks-context).
 const isLocalStorageAvailable = () => {
@@ -64,6 +65,11 @@ function isValid(bookmark: Partial<NarratorBookmarkData>): bookmark is NarratorB
 export function NarratorBookmarksProvider({ children }: { children: React.ReactNode }) {
   const [narratorBookmarks, setNarratorBookmarks] = useState<NarratorBookmarkData[]>([])
   const [isHydrated, setIsHydrated] = useState(false)
+  // Latest list, for work that must return a result synchronously (import).
+  const narratorBookmarksRef = useRef(narratorBookmarks)
+  useEffect(() => {
+    narratorBookmarksRef.current = narratorBookmarks
+  }, [narratorBookmarks])
 
   // Load from localStorage on mount.
   useEffect(() => {
@@ -93,7 +99,7 @@ export function NarratorBookmarksProvider({ children }: { children: React.ReactN
       localStorage.setItem(STORAGE_KEY, JSON.stringify(narratorBookmarks))
     } catch (error) {
       console.error('Failed to save narrator bookmarks to localStorage:', error)
-      if (error instanceof Error && error.message.includes('QuotaExceededError')) {
+      if (isQuotaExceededError(error)) {
         try {
           const reduced = narratorBookmarks.slice(0, Math.floor(MAX_BOOKMARKS / 2))
           setNarratorBookmarks(reduced)
@@ -144,11 +150,12 @@ export function NarratorBookmarksProvider({ children }: { children: React.ReactN
   }, [])
 
   const importNarratorBookmarks = useCallback((imported: NarratorBookmarkData[]) => {
-    let added = 0
-    let duplicates = 0
-    setNarratorBookmarks((prev) => {
+    // Pure merge: run once on the current list for the counts the caller shows,
+    // and again inside the state updater (which React may call later or twice).
+    const merge = (prev: NarratorBookmarkData[]) => {
       const existing = new Set(prev.map((bookmark) => bookmark.id))
       const next: NarratorBookmarkData[] = []
+      let duplicates = 0
       for (const bookmark of imported) {
         if (!isValid(bookmark)) continue
         if (existing.has(bookmark.id)) {
@@ -157,11 +164,16 @@ export function NarratorBookmarksProvider({ children }: { children: React.ReactN
         }
         next.push({ ...bookmark, timestamp: bookmark.timestamp || Date.now() })
         existing.add(bookmark.id)
-        added++
       }
       const updated = [...next, ...prev]
-      return updated.length > MAX_BOOKMARKS ? updated.slice(0, MAX_BOOKMARKS) : updated
-    })
+      return {
+        updated: updated.length > MAX_BOOKMARKS ? updated.slice(0, MAX_BOOKMARKS) : updated,
+        added: next.length,
+        duplicates,
+      }
+    }
+    const { added, duplicates } = merge(narratorBookmarksRef.current)
+    setNarratorBookmarks((prev) => merge(prev).updated)
     return { imported: added, duplicates }
   }, [])
 

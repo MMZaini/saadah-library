@@ -477,7 +477,7 @@ export default function SearchInterface({
 
       {/* ── Error banner ── */}
       {searchError && (
-        <div className="border-destructive/30 bg-destructive/5 mb-4 flex items-center gap-2 rounded-lg border px-3.5 py-2.5">
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5">
           <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
           <p className="text-sm text-destructive">{searchError}</p>
         </div>
@@ -538,7 +538,7 @@ export default function SearchInterface({
                         className={cn(
                           'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1',
                           isActive
-                            ? 'bg-accent/10 border-accent text-accent'
+                            ? 'border-accent bg-accent/10 text-accent'
                             : 'border-border text-foreground-muted hover:bg-surface-2',
                         )}
                       >
@@ -570,7 +570,7 @@ export default function SearchInterface({
                               className={cn(
                                 'rounded border px-2 py-1 text-[11px] font-medium transition-colors sm:px-1.5 sm:py-0.5',
                                 isVolumeActive
-                                  ? 'bg-accent/10 border-accent text-accent'
+                                  ? 'border-accent bg-accent/10 text-accent'
                                   : 'border-border text-foreground-muted hover:bg-surface-2',
                               )}
                             >
@@ -606,7 +606,7 @@ export default function SearchInterface({
                       className={cn(
                         'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1',
                         active
-                          ? 'bg-accent/10 border-accent text-accent'
+                          ? 'border-accent bg-accent/10 text-accent'
                           : 'border-border text-foreground-muted hover:bg-surface-2',
                       )}
                     >
@@ -644,7 +644,7 @@ export default function SearchInterface({
                         className={cn(
                           'group rounded-lg border px-3 py-2.5 text-left transition-all',
                           isActive
-                            ? 'bg-accent/5 ring-accent/20 border-accent ring-1'
+                            ? 'border-accent bg-accent/5 ring-1 ring-accent/20'
                             : 'border-border hover:border-foreground-faint hover:bg-surface-2',
                         )}
                       >
@@ -713,7 +713,7 @@ export default function SearchInterface({
                       className={cn(
                         'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1',
                         active
-                          ? 'bg-accent/10 border-accent text-accent'
+                          ? 'border-accent bg-accent/10 text-accent'
                           : 'border-border text-foreground-muted hover:bg-surface-2',
                       )}
                     >

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { alKafiApi } from '@/lib/api'
 import { fetchBookStructure, fetchMultiVolumeStructure } from '@/lib/book-structure'
@@ -8,6 +8,7 @@ import { useNavigation } from '@/lib/navigation-context'
 import { withBasePath } from '@/lib/assets'
 import { cn, pluralize } from '@/lib/utils'
 import type { SelectedVolume } from '@/lib/volume-utils'
+import ChapterCard from '@/components/ChapterCard'
 
 interface ChapterSummary {
   chapter: string
@@ -48,23 +49,9 @@ export default function BookStructureExplorer({
   const selectedVolume = selectedVolumeProp ?? internalSelectedVolume
   const [volumeSummary, setVolumeSummary] = useState<VolumeSummary>({})
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // Mobile long-press expansion state
-  const [mobileExpandedKey, setMobileExpandedKey] = useState<string | null>(null)
-  const longPressTimeoutRef = useRef<number | null>(null)
-  const mobileCollapseTimeoutRef = useRef<number | null>(null)
-  const ignoreNextClickRef = useRef(false)
-  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null)
-  const touchStartTimeRef = useRef<number | null>(null)
-  const longPressTriggeredRef = useRef(false)
-  // Desktop hover-intent expansion control: a short enter delay ignores cards
-  // the cursor merely sweeps across, and a leave grace period keeps a card open
-  // while the cursor crosses the gap to a neighbour — preventing the rapid
-  // expand/collapse flicker when moving between chapter cards.
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const hoverEnterTimerRef = useRef<number | null>(null)
-  const hoverLeaveTimerRef = useRef<number | null>(null)
+  const hasStructure = Object.keys(volumeSummary).length > 0
 
   const alKafiVolumes = Array.from({ length: 8 }, (_, i) => i + 1)
   const volumeOptions = [
@@ -74,6 +61,8 @@ export default function BookStructureExplorer({
 
   // Load volume summary (categories and chapter counts)
   useEffect(() => {
+    // Ignore a response that arrives after the selection has changed again.
+    let cancelled = false
     const loadVolumeSummary = async () => {
       setLoading(true)
       setError(null)
@@ -106,6 +95,7 @@ export default function BookStructureExplorer({
             hadiths = await alKafiApi.getVolumeHadiths(Number(selectedVolume))
           }
 
+          if (cancelled) return
           if (!hadiths || hadiths.length === 0) {
             setError('No hadiths found for this selection')
             return
@@ -147,28 +137,23 @@ export default function BookStructureExplorer({
           })
         }
 
+        if (cancelled) return
         setVolumeSummary(summary)
       } catch (err) {
+        if (cancelled) return
         console.warn('Failed to load volume structure:', err)
-        setError(`Failed to load structure for selected volume(s)`)
+        setError('Failed to load structure for selected volume(s)')
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
 
     loadVolumeSummary()
+    return () => {
+      cancelled = true
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedVolume])
-
-  // Cleanup timers on unmount
-  useEffect(() => {
-    return () => {
-      if (longPressTimeoutRef.current) window.clearTimeout(longPressTimeoutRef.current)
-      if (mobileCollapseTimeoutRef.current) window.clearTimeout(mobileCollapseTimeoutRef.current)
-      if (hoverEnterTimerRef.current) window.clearTimeout(hoverEnterTimerRef.current)
-      if (hoverLeaveTimerRef.current) window.clearTimeout(hoverLeaveTimerRef.current)
-    }
-  }, [])
 
   const toggleCategory = (categoryKey: string) => {
     const newExpanded = new Set(expandedCategories)
@@ -209,88 +194,6 @@ export default function BookStructureExplorer({
     if (volume == null || Number.isNaN(volume)) return
     void alKafiApi.getVolumeHadiths(Number(volume)).catch(() => {})
   }
-
-  const getChapterKey = (categoryId: string, chapterInCategoryId: number) =>
-    `${categoryId}-${chapterInCategoryId}`
-
-  const clearLongPressTimer = () => {
-    if (longPressTimeoutRef.current) {
-      window.clearTimeout(longPressTimeoutRef.current)
-      longPressTimeoutRef.current = null
-    }
-  }
-
-  const clearMobileCollapseTimer = () => {
-    if (mobileCollapseTimeoutRef.current) {
-      window.clearTimeout(mobileCollapseTimeoutRef.current)
-      mobileCollapseTimeoutRef.current = null
-    }
-  }
-
-  const scheduleCollapseMobileExpansion = () => {
-    clearMobileCollapseTimer()
-    mobileCollapseTimeoutRef.current = window.setTimeout(() => {
-      setMobileExpandedKey(null)
-    }, 1600)
-  }
-
-  const getTouchHandlers = (key: string, onNavigate: () => void) => ({
-    onTouchStart: (e: React.TouchEvent) => {
-      // Reset scroll tracking flag at start of new touch
-      ignoreNextClickRef.current = false
-      const t = e.touches && e.touches[0]
-      if (t) touchStartPosRef.current = { x: t.clientX, y: t.clientY }
-      touchStartTimeRef.current = Date.now()
-      longPressTriggeredRef.current = false
-      clearLongPressTimer()
-      // Schedule long-press to preview after 250ms
-      longPressTimeoutRef.current = window.setTimeout(() => {
-        longPressTriggeredRef.current = true
-        setMobileExpandedKey(key)
-        scheduleCollapseMobileExpansion()
-      }, 250)
-    },
-    onTouchMove: (e: React.TouchEvent) => {
-      const start = touchStartPosRef.current
-      const t = e.touches && e.touches[0]
-      if (!start || !t) return
-      const dx = Math.abs(t.clientX - start.x)
-      const dy = Math.abs(t.clientY - start.y)
-      if (dx > 20 || dy > 20) {
-        // Ignore subsequent click if there's significant movement (scroll)
-        ignoreNextClickRef.current = true
-        clearLongPressTimer()
-      }
-    },
-    onTouchEnd: (e: React.TouchEvent) => {
-      clearLongPressTimer()
-      touchStartPosRef.current = null
-      touchStartTimeRef.current = null
-
-      // Any touch that neither long-pressed (≥250ms preview) nor scrolled is a
-      // tap and must navigate — a duration cutoff here left slow taps doing
-      // nothing at all.
-      if (!longPressTriggeredRef.current && !ignoreNextClickRef.current) {
-        e.preventDefault()
-        e.stopPropagation()
-        ignoreNextClickRef.current = true
-        onNavigate()
-        return
-      }
-
-      if (mobileExpandedKey === key) {
-        scheduleCollapseMobileExpansion()
-      }
-    },
-    onTouchCancel: () => {
-      clearLongPressTimer()
-      touchStartPosRef.current = null
-      touchStartTimeRef.current = null
-      if (mobileExpandedKey === key) {
-        scheduleCollapseMobileExpansion()
-      }
-    },
-  })
 
   const getTotalHadithsCount = () => {
     return Object.values(volumeSummary).reduce((total, category) => {
@@ -378,8 +281,13 @@ export default function BookStructureExplorer({
           </div>
         </div>
 
-        {!loading && getTotalHadithsCount() > 0 && (
-          <div className="border-theme flex flex-wrap items-center gap-4 border-t pt-4">
+        {getTotalHadithsCount() > 0 && (
+          <div
+            className={cn(
+              'border-theme flex flex-wrap items-center gap-4 border-t pt-4 transition-opacity',
+              loading && 'opacity-60',
+            )}
+          >
             <div className="flex items-center gap-2">
               <div className="h-3 w-3 rounded-full bg-accent"></div>
               <span className="text-primary text-sm font-semibold">
@@ -409,8 +317,9 @@ export default function BookStructureExplorer({
         </p>
       </div>
 
-      {/* Loading State */}
-      {loading && (
+      {/* Loading State — only before there's anything to show; reloads keep the
+          previous structure on screen (dimmed) so the page doesn't collapse. */}
+      {loading && !hasStructure && (
         <div className="border-theme bg-card shadow-soft rounded-xl border p-12">
           <div className="flex items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-zinc-400"></div>
@@ -421,23 +330,34 @@ export default function BookStructureExplorer({
 
       {/* Error State */}
       {error && (
-        <div className="border-destructive/30 bg-destructive/10 shadow-soft rounded-xl border p-6">
+        <div className="shadow-soft rounded-xl border border-destructive/30 bg-destructive/10 p-6">
           <p className="text-destructive">{error}</p>
         </div>
       )}
 
       {/* Categories and Chapters */}
-      {!loading && !error && Object.keys(volumeSummary).length > 0 && (
-        <div className="space-y-6">
+      {!error && hasStructure && (
+        <div
+          aria-busy={loading}
+          className={cn(
+            'space-y-6 transition-opacity',
+            loading && 'pointer-events-none opacity-60',
+          )}
+        >
           {Object.entries(volumeSummary).map(([categoryKey, category]) => (
             <div
               key={categoryKey}
-              className="border-theme hover:shadow-medium bg-card shadow-soft overflow-y-hidden overflow-x-visible rounded-2xl border transition-all duration-200"
+              className="border-theme hover:shadow-medium bg-card shadow-soft rounded-2xl border transition-shadow duration-200"
             >
               {/* Category Header */}
               <button
+                type="button"
                 onClick={() => toggleCategory(categoryKey)}
-                className="hover:bg-card-hover group flex w-full items-center justify-between px-6 py-5 transition-all duration-200"
+                aria-expanded={expandedCategories.has(categoryKey)}
+                className={cn(
+                  'hover:bg-card-hover group flex w-full items-center justify-between px-6 py-5 transition-colors duration-200',
+                  expandedCategories.has(categoryKey) ? 'rounded-t-2xl' : 'rounded-2xl',
+                )}
               >
                 <div className="flex items-center gap-4">
                   <div
@@ -478,191 +398,31 @@ export default function BookStructureExplorer({
 
               {/* Chapters */}
               {expandedCategories.has(categoryKey) && (
-                <div className="border-theme from-card/50 to-card/30 border-t bg-gradient-to-r p-4 duration-300 animate-in slide-in-from-top-2 sm:p-6">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-                    {Object.entries(category.chapters).map(([chapterKey, chapter]) => {
-                      const key = getChapterKey(category.categoryId, chapter.chapterInCategoryId)
-                      const isExpanded = mobileExpandedKey === key
-                      // "Active" = mobile long-press expansion OR a settled desktop hover.
-                      const isActive = isExpanded || hoveredKey === key
-                      const chapterHref = withBasePath(
-                        buildChapterHref(
-                          category.categoryId,
-                          chapter.chapterInCategoryId,
-                          chapter.volume,
-                        ),
-                      )
-                      return (
-                        <a
-                          key={chapterKey}
-                          href={chapterHref}
-                          onClick={(e) => {
-                            if (ignoreNextClickRef.current) {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              ignoreNextClickRef.current = false
-                              return
-                            }
-                            // Let the browser handle open-in-new-tab/window, etc.
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
-                              return
-                            e.preventDefault()
-                            handleChapterClick(
-                              category.categoryId,
-                              chapter.chapterInCategoryId,
-                              chapter.volume,
-                            )
-                          }}
-                          {...getTouchHandlers(key, () =>
-                            handleChapterClick(
-                              category.categoryId,
-                              chapter.chapterInCategoryId,
-                              chapter.volume,
-                            ),
-                          )}
-                          aria-expanded={isExpanded}
-                          onMouseEnter={() => {
-                            // Desktop only — touch uses the long-press handlers above.
-                            if (
-                              typeof window !== 'undefined' &&
-                              window.matchMedia &&
-                              !window.matchMedia('(hover: hover)').matches
-                            )
-                              return
-                            // Cancel a pending collapse (cursor crossing the gap from a neighbour).
-                            if (hoverLeaveTimerRef.current) {
-                              window.clearTimeout(hoverLeaveTimerRef.current)
-                              hoverLeaveTimerRef.current = null
-                            }
-                            if (hoveredKey === key) return
-                            // Warm the chapter's volume in the background so a
-                            // click loads from cache instead of downloading it.
-                            prefetchChapterVolume(chapter.volume)
-                            // Expand only after a brief dwell so quick fly-overs don't trigger it.
-                            if (hoverEnterTimerRef.current)
-                              window.clearTimeout(hoverEnterTimerRef.current)
-                            hoverEnterTimerRef.current = window.setTimeout(() => {
-                              setHoveredKey(key)
-                              hoverEnterTimerRef.current = null
-                            }, 120)
-                          }}
-                          onMouseLeave={() => {
-                            // Cancel a not-yet-fired expansion.
-                            if (hoverEnterTimerRef.current) {
-                              window.clearTimeout(hoverEnterTimerRef.current)
-                              hoverEnterTimerRef.current = null
-                            }
-                            // Collapse after a short grace period so crossing the gap to an
-                            // adjacent card hands off smoothly instead of flickering closed.
-                            if (hoverLeaveTimerRef.current)
-                              window.clearTimeout(hoverLeaveTimerRef.current)
-                            hoverLeaveTimerRef.current = window.setTimeout(() => {
-                              setHoveredKey((prev) => (prev === key ? null : prev))
-                              hoverLeaveTimerRef.current = null
-                            }, 160)
-                          }}
-                          onMouseMove={(e) => {
-                            const el = e.currentTarget as HTMLElement
-                            const rect = el.getBoundingClientRect()
-                            const x = e.clientX - rect.left
-                            const y = e.clientY - rect.top
-                            el.style.setProperty('--mx', `${x}px`)
-                            el.style.setProperty('--my', `${y}px`)
-                          }}
-                          className={cn(
-                            'border-theme bg-card group relative block rounded-xl border text-left',
-                            'p-4 transition-all duration-500 ease-out sm:p-5',
-                            'touch-manipulation select-none [-webkit-touch-callout:none]',
-                            'shadow-soft hover:shadow-md',
-                            'hover:border-zinc-600',
-                            isActive &&
-                              'z-10 translate-y-[-2px] border-zinc-600 md:p-5 md:shadow-md md:ring-1 md:ring-zinc-700/30',
-                          )}
-                          style={{
-                            transform: isActive ? 'translateY(-2px)' : undefined,
-                          }}
-                        >
-                          {/* Subtle sliding gradient background (visible on mobile when expanded) */}
-                          <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-xl">
-                            <div
-                              className={cn(
-                                'absolute inset-0 bg-zinc-900/40',
-                                'transition-opacity duration-500 ease-in-out',
-                                isActive ? 'opacity-100' : 'opacity-0',
-                              )}
-                            />
-                            {/* Cursor-following subtle glow — desktop only */}
-                            <div
-                              className={cn(
-                                'absolute inset-0 opacity-0 transition-opacity duration-500 ease-out',
-                                isActive && 'md:opacity-40',
-                              )}
-                              style={{
-                                background:
-                                  'radial-gradient(180px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.035), rgba(0,0,0,0) 60%)',
-                              }}
-                            />
-                          </div>
-                          {/* Chapter number indicator */}
-                          <div className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-zinc-700 text-xs font-bold text-zinc-200">
-                            {chapter.chapterInCategoryId}
-                          </div>
-
-                          {/* Chapter content (expands height smoothly) */}
-                          <div
-                            className={cn(
-                              'overflow-hidden pr-4',
-                              'relative z-10 transition-[max-height] duration-300 ease-out md:duration-500',
-                              'max-h-24',
-                            )}
-                            style={{
-                              willChange: 'max-height',
-                              maxHeight: isActive ? ('500px' as const) : undefined,
-                            }}
-                          >
-                            <h4
-                              className={cn(
-                                'text-primary mb-3 font-semibold leading-snug transition-colors',
-                                'group-hover:text-foreground',
-                                isActive && 'text-foreground',
-                                'line-clamp-2',
-                                isActive && 'line-clamp-none',
-                              )}
-                            >
-                              {chapter.chapter}
-                            </h4>
-
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <div className="h-2 w-2 rounded-full bg-accent"></div>
-                                <span className="text-secondary text-sm font-medium">
-                                  {chapter.hadithCount}{' '}
-                                  {chapter.hadithCount === 1 ? 'hadith' : 'hadiths'}
-                                </span>
-                              </div>
-
-                              <div className="text-secondary flex items-center gap-1 transition-colors group-hover:text-foreground-muted">
-                                <svg
-                                  className="h-4 w-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M9 5l7 7-7 7"
-                                  />
-                                </svg>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Subtle hover gradient overlay */}
-                        </a>
-                      )
-                    })}
+                <div className="border-theme rounded-b-2xl border-t p-4 duration-300 animate-in slide-in-from-top-2 sm:p-6">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+                    {Object.entries(category.chapters).map(([chapterKey, chapter]) => (
+                      <ChapterCard
+                        key={chapterKey}
+                        href={withBasePath(
+                          buildChapterHref(
+                            category.categoryId,
+                            chapter.chapterInCategoryId,
+                            chapter.volume,
+                          ),
+                        )}
+                        number={chapter.chapterInCategoryId}
+                        title={chapter.chapter}
+                        hadithCount={chapter.hadithCount}
+                        onNavigate={() =>
+                          handleChapterClick(
+                            category.categoryId,
+                            chapter.chapterInCategoryId,
+                            chapter.volume,
+                          )
+                        }
+                        onPrefetch={() => prefetchChapterVolume(chapter.volume)}
+                      />
+                    ))}
                   </div>
                 </div>
               )}
@@ -673,7 +433,7 @@ export default function BookStructureExplorer({
 
       {/* Empty State */}
       {!loading && !error && Object.keys(volumeSummary).length === 0 && (
-        <div className="border-theme from-card to-card/50 shadow-soft rounded-2xl border bg-gradient-to-br p-12 text-center">
+        <div className="border-theme bg-card shadow-soft rounded-2xl border p-12 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-800">
             <svg
               className="h-8 w-8 text-zinc-500"
@@ -690,7 +450,7 @@ export default function BookStructureExplorer({
             </svg>
           </div>
           <h3 className="text-primary mb-2 text-lg font-semibold">No chapters found</h3>
-          <p className="text-secondary">The selected book appears to be empty or still loading.</p>
+          <p className="text-secondary">This selection doesn&apos;t contain any chapters.</p>
         </div>
       )}
     </div>

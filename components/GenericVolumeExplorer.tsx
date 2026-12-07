@@ -179,7 +179,7 @@ export default function GenericVolumeExplorer({
             disabled={loading}
             className={cn(
               'rounded-lg bg-accent px-6 py-2.5 font-semibold text-accent-foreground',
-              'hover:bg-accent/90 transition-colors duration-200',
+              'transition-colors duration-200 hover:bg-accent/90',
               loading && 'cursor-not-allowed opacity-50',
             )}
           >
@@ -197,7 +197,7 @@ export default function GenericVolumeExplorer({
 
       {/* Hadith Display */}
       {error && (
-        <div className="border-destructive/30 bg-destructive/10 rounded-xl border p-4">
+        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4">
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}
@@ -205,7 +205,7 @@ export default function GenericVolumeExplorer({
       {loading && (
         <div className="border-theme bg-card shadow-soft rounded-xl border p-12">
           <div className="flex items-center justify-center">
-            <div className="border-primary h-8 w-8 animate-spin rounded-full border-b-2"></div>
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
             <span className="text-muted ml-3">Loading hadith...</span>
           </div>
         </div>
@@ -214,7 +214,7 @@ export default function GenericVolumeExplorer({
       {!loading && !error && randomHadith && (
         <>
           <div className="flex items-center justify-center gap-2 text-sm text-foreground-muted">
-            <div className="bg-accent/60 h-2 w-2 rounded-full"></div>
+            <div className="h-2 w-2 rounded-full bg-accent/60"></div>
             <span>
               Random hadith from{' '}
               {selectedVolume === 'all'

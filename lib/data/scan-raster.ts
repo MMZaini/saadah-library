@@ -30,6 +30,23 @@ function getPdfjs(): Promise<PdfjsModule> {
   return pdfjsPromise
 }
 
+/**
+ * The requested page does not exist in the PDF. Callers must not cache this
+ * like a rendered page: clamping it to the last page and serving that under an
+ * immutable URL would pin the wrong image for the out-of-range URL forever.
+ */
+export class ScanPageNotFoundError extends Error {
+  readonly page: number
+  readonly numPages: number
+
+  constructor(page: number, numPages: number) {
+    super(`Page ${page} is out of range (PDF has ${numPages} pages)`)
+    this.name = 'ScanPageNotFoundError'
+    this.page = page
+    this.numPages = numPages
+  }
+}
+
 export interface RasterizeOptions {
   /** Absolute URL of the source PDF (a same-origin static asset). */
   pdfUrl: string
@@ -189,7 +206,8 @@ export async function rasterizePageToWebp({
   }
 
   const doc = await loadDocument(pdfUrl)
-  const pageNum = Math.min(Math.max(1, Math.floor(page)), doc.numPages)
+  const pageNum = Math.max(1, Math.floor(page))
+  if (pageNum > doc.numPages) throw new ScanPageNotFoundError(pageNum, doc.numPages)
   const pdfPage = await doc.getPage(pageNum)
   try {
     const base = pdfPage.getViewport({ scale: 1 })

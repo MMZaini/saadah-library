@@ -57,6 +57,11 @@ interface HadithCardProps {
   showArabicByDefault?: boolean
   highlightQuery?: string
   exactMatch?: boolean
+  /** 1-based position in the surrounding list (e.g. the hadith's place in its
+   *  chapter), shown as a green chip in the header. */
+  position?: number
+  /** Accessible description of `position`; defaults to "Number N". */
+  positionLabel?: string
 }
 
 // ── Helpers ──
@@ -163,6 +168,8 @@ const HadithCard = ({
   showArabicByDefault,
   highlightQuery,
   exactMatch = false,
+  position,
+  positionLabel,
 }: HadithCardProps) => {
   const { settings } = useSettings()
   const { addBookmark, removeBookmark, isBookmarked } = useBookmarks()
@@ -433,7 +440,7 @@ const HadithCard = ({
   )
 
   const arabicBoxedBlock = (
-    <div className="hadith-block bg-surface-2/50 rounded-md border border-border">
+    <div className="hadith-block rounded-md border border-border bg-surface-2/50">
       {arabicTextBlock}
     </div>
   )
@@ -478,7 +485,18 @@ const HadithCard = ({
     <article className={cn('rounded-lg border border-border bg-surface-1 p-4 sm:p-5', className)}>
       {/* ── Header ── */}
       <div className="mb-3 flex items-center justify-end gap-1">
-        <span className="mr-auto text-xs tabular-nums text-foreground-faint">#{hadith.id}</span>
+        <div className="mr-auto flex min-w-0 items-center gap-2">
+          {position !== undefined && (
+            <span
+              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 px-1.5 text-xs font-semibold tabular-nums text-accent ring-1 ring-inset ring-accent/25"
+              title={positionLabel ?? `Number ${position}`}
+              aria-label={positionLabel ?? `Number ${position}`}
+            >
+              {position}
+            </span>
+          )}
+          <span className="text-xs tabular-nums text-foreground-faint">#{hadith.id}</span>
+        </div>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

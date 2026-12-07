@@ -150,14 +150,14 @@ export default function BookmarksPage() {
 
       {/* Import success */}
       {importMessage && (
-        <div className="border-accent/30 bg-accent/10 mb-6 rounded-lg border p-3">
+        <div className="mb-6 rounded-lg border border-accent/30 bg-accent/10 p-3">
           <p className="text-sm text-foreground">{importMessage}</p>
         </div>
       )}
 
       {/* Error */}
       {error && (
-        <div className="border-destructive/30 bg-destructive/10 mb-6 rounded-lg border p-3">
+        <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 p-3">
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}

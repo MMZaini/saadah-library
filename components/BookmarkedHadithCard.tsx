@@ -15,6 +15,8 @@ interface BookmarkedHadithCardProps {
   showViewChapter?: boolean
   className?: string
   globalNotesVisible?: boolean
+  /** List number shown in the card header (see HadithCard `position`). */
+  position?: number
 }
 
 export default function BookmarkedHadithCard({
@@ -23,6 +25,7 @@ export default function BookmarkedHadithCard({
   showViewChapter = true,
   className,
   globalNotesVisible = false,
+  position,
 }: BookmarkedHadithCardProps) {
   const { updateBookmarkNotes } = useBookmarks()
   const [isEditingNotes, setIsEditingNotes] = useState(false)
@@ -64,6 +67,8 @@ export default function BookmarkedHadithCard({
         hadith={hadith}
         showViewChapter={showViewChapter}
         className={className}
+        position={position}
+        positionLabel={position !== undefined ? `Bookmark ${position}` : undefined}
         showNotesToggle={true}
         notesVisible={showNotes}
         onToggleNotes={() => setShowNotes(!showNotes)}

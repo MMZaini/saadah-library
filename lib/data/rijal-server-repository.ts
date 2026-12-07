@@ -412,6 +412,8 @@ export async function getNarrator(id: string): Promise<NarratorEntry | null> {
   }
 }
 
+const MIN_PHONETIC_QUERY_LETTERS = 3
+
 export function rankNarratorSearchEntry(
   entry: NarratorSearchEntry,
   query: string,
@@ -446,23 +448,30 @@ export function rankNarratorSearchEntry(
       return { score: 2, matchType: 'contains', matchedAlias: names[containsIndex] }
     }
 
+    // Phonetic keys collapse vowels and drop a trailing "h", so a very short query
+    // ("h" has an empty key, "ab" the same key as Ayyūb) would match a large or
+    // arbitrary part of the index. Count what was typed, not the collapsed key,
+    // so short spelling variants such as "nooh" or "ayub" still match.
     const phoneticQuery = normalizeNarratorTransliteration(normalizedQuery)
-    const phoneticNames =
-      entry.phoneticTransliterations ?? names.map(normalizeNarratorTransliteration)
-    const phoneticExact = phoneticNames.findIndex((name) => name === phoneticQuery)
-    if (phoneticExact !== -1) {
-      return { score: 0, matchType: 'exact', matchedAlias: names[phoneticExact] }
+    const typedLetters = normalizedQuery.replace(/[^\p{L}]/gu, '').length
+    if (phoneticQuery && typedLetters >= MIN_PHONETIC_QUERY_LETTERS) {
+      const phoneticNames =
+        entry.phoneticTransliterations ?? names.map(normalizeNarratorTransliteration)
+      const phoneticExact = phoneticNames.findIndex((name) => name === phoneticQuery)
+      if (phoneticExact !== -1) {
+        return { score: 0, matchType: 'exact', matchedAlias: names[phoneticExact] }
+      }
+      const phoneticStarts = phoneticNames.findIndex((name) => name.startsWith(phoneticQuery))
+      if (phoneticStarts !== -1) {
+        return { score: 1, matchType: 'startsWith', matchedAlias: names[phoneticStarts] }
+      }
+      const queryWords = phoneticQuery.split(' ').filter(Boolean)
+      const phoneticWordMatch = phoneticNames.some((name) => {
+        const words = name.split(' ').filter(Boolean)
+        return queryWords.every((queryWord) => words.includes(queryWord))
+      })
+      if (phoneticWordMatch) return { score: 3, matchType: 'words' }
     }
-    const phoneticStarts = phoneticNames.findIndex((name) => name.startsWith(phoneticQuery))
-    if (phoneticStarts !== -1) {
-      return { score: 1, matchType: 'startsWith', matchedAlias: names[phoneticStarts] }
-    }
-    const queryWords = phoneticQuery.split(' ').filter(Boolean)
-    const phoneticWordMatch = phoneticNames.some((name) => {
-      const words = name.split(' ').filter(Boolean)
-      return queryWords.length > 0 && queryWords.every((queryWord) => words.includes(queryWord))
-    })
-    if (phoneticWordMatch) return { score: 3, matchType: 'words' }
 
     // Generated fallback spellings preserve every Arabic consonant even when
     // the source has no short vowels. Match a sufficiently specific consonant

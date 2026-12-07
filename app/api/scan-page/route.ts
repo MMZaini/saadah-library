@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAssetDiagnostics, rasterizePageToWebp } from '@/lib/data/scan-raster'
+import {
+  getAssetDiagnostics,
+  rasterizePageToWebp,
+  ScanPageNotFoundError,
+} from '@/lib/data/scan-raster'
 import { isAllowedScanPdfPath, snapScanImageWidth } from '@/lib/scan-image'
 
 // Native canvas + pdf.js need the Node runtime (not Edge).
@@ -56,6 +60,14 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (err) {
+    if (err instanceof ScanPageNotFoundError) {
+      // Not the immutable success header: a missing page must never be cached
+      // as though it were a rendered image.
+      return NextResponse.json(
+        { error: 'Page not found', numPages: err.numPages },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } },
+      )
+    }
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
     console.error(`scan-page rasterize failed: ${detail}`, { pdf, page, width })
     return NextResponse.json({ error: 'Could not render page' }, { status: 500 })

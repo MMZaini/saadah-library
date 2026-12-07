@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { buildScanPageImageUrl, snapScanImageWidth } from '@/lib/scan-image'
 import type { Highlight } from '@/lib/scan-export'
+import { scanViewerFitWidth, SCAN_VIEWER_BASE_SCALE as DISPLAY_BASE_SCALE } from '@/lib/scan-viewer'
 import type { ScanTool } from './PageCanvas'
 import { cn } from '@/lib/utils'
 import HighlightOverlay from './HighlightOverlay'
@@ -13,10 +14,10 @@ import HighlightOverlay from './HighlightOverlay'
 // from /api/scan-page. The highlight-overlay model is identical to PageCanvas so
 // the scan studio's highlight editing tools keep working on mobile.
 
-const CONTAINER_PADDING = 32
-const MAX_FIT_WIDTH = 1100
-const DISPLAY_BASE_SCALE = 0.8
 const FALLBACK_ASPECT = 1.45 // height/width before the image's real ratio is known
+
+// Shared by every unannotated page so memoised pages stay put during a drag.
+const NO_HIGHLIGHTS: Highlight[] = []
 
 interface ScanImageViewProps {
   pdfPath: string
@@ -52,7 +53,7 @@ interface PageImageProps {
   onDeleteHighlight: (id: string) => void
 }
 
-function PageImage({
+const PageImage = memo(function PageImage({
   pdfPath,
   pageNum,
   isActive,
@@ -82,9 +83,10 @@ function PageImage({
 
   return (
     <section
+      data-page={pageNum}
       className={cn(
         'relative h-fit transition-shadow',
-        isActive && 'ring-2 ring-zinc-500/70 ring-offset-4 ring-offset-surface-1',
+        isActive && 'ring-2 ring-foreground-muted/60 ring-offset-4 ring-offset-surface-1',
       )}
       style={displayWidth ? { width: displayWidth, height: displayHeight } : undefined}
       aria-label={`Page ${pageNum}`}
@@ -134,7 +136,7 @@ function PageImage({
       </span>
     </section>
   )
-}
+})
 
 export default function ScanImageView({
   pdfPath,
@@ -163,9 +165,7 @@ export default function ScanImageView({
     return () => ro.disconnect()
   }, [])
 
-  const fitWidth = containerWidth
-    ? Math.max(1, Math.min(containerWidth - CONTAINER_PADDING, MAX_FIT_WIDTH))
-    : 0
+  const fitWidth = scanViewerFitWidth(containerWidth)
 
   // The image request width tracks fit×zoom×DPR, snapped to a cacheable size.
   // Debounced so a zoom gesture doesn't fetch a new resolution on every step.
@@ -196,7 +196,7 @@ export default function ScanImageView({
             renderWidth={effectiveRenderWidth}
             tool={tool}
             activeColor={activeColor}
-            highlights={highlightsByPage.get(pageNum) ?? []}
+            highlights={highlightsByPage.get(pageNum) ?? NO_HIGHLIGHTS}
             selectedHighlightId={selectedHighlightId}
             onActivate={onActivatePage}
             onAddHighlight={onAddHighlight}

@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { ArrowLeft, UserSearch } from 'lucide-react'
@@ -67,19 +68,18 @@ export default function NarratorEntryPage() {
   }, [])
 
   return (
-    <section className="hadith-reading-container mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
+    <section className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-4">
         <Button variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5" asChild>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href="/narrators">
+          <Link href="/narrators">
             <ArrowLeft className="h-4 w-4" />
             Back to search
-          </a>
+          </Link>
         </Button>
       </div>
 
       {status === 'notfound' || status === 'error' ? (
-        <div className="bg-surface-1/60 rounded-lg border border-dashed border-border p-10 text-center">
+        <div className="rounded-lg border border-dashed border-border bg-surface-1/60 p-10 text-center">
           <UserSearch className="mx-auto mb-3 h-8 w-8 text-foreground-faint" />
           <h1 className="text-base font-semibold text-foreground">
             {status === 'notfound' ? 'Narrator not found' : 'Could not load this entry'}
@@ -90,8 +90,7 @@ export default function NarratorEntryPage() {
               : 'Something went wrong loading this entry. Please try again.'}
           </p>
           <Button variant="outline" size="sm" className="mt-4" asChild>
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-            <a href="/narrators">Go to narrator search</a>
+            <Link href="/narrators">Go to narrator search</Link>
           </Button>
         </div>
       ) : (

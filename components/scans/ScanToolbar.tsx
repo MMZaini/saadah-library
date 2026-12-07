@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Highlighter,
   Underline,
@@ -60,7 +60,8 @@ interface ScanToolbarProps {
   selectedCount: number
   settings: ExportSettings
   onSettingsChange: (patch: Partial<ExportSettings>) => void
-  onExport: () => void
+  /** Resolves false if the export failed. */
+  onExport: () => Promise<boolean>
   exporting: boolean
   onOpenSidebar: () => void
 }
@@ -72,6 +73,20 @@ const LAYOUT_OPTIONS: { value: ExportLayout; label: string; hint: string }[] = [
 ]
 
 const SINGLE_PAGE_LAYOUT_OPTIONS = LAYOUT_OPTIONS.filter((opt) => opt.value !== 'all-cover')
+
+/** Closes a popover on Escape. The latest `onClose` is always used. */
+function useCloseOnEscape(onClose: () => void) {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseRef.current()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
+}
 
 function Seg<T extends string>({
   options,
@@ -89,6 +104,7 @@ function Seg<T extends string>({
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
+          aria-pressed={value === opt.value}
           className={cn(
             'rounded px-2.5 py-1 text-xs font-medium transition-colors',
             value === opt.value
@@ -114,6 +130,7 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
     exporting,
     onClose,
   } = props
+  useCloseOnEscape(onClose)
   const effectiveLayout = normalizeExportLayout(settings.layout, selectedCount)
   const layoutOptions = selectedCount > 1 ? LAYOUT_OPTIONS : SINGLE_PAGE_LAYOUT_OPTIONS
   const coverRelevant = effectiveLayout !== 'each'
@@ -130,7 +147,13 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} aria-hidden />
-      <div className="absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-1.5rem))] rounded-lg border border-border bg-surface-1 p-4 shadow-xl">
+      {/* The studio root clips overflow, so cap the panel to the space below the
+          toolbar's first row: studio height − 3.5rem row − 0.5rem gap − margin. */}
+      <div
+        role="dialog"
+        aria-label="Export options"
+        className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100dvh-12rem-env(safe-area-inset-bottom))] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface-1 p-4 shadow-xl md:max-h-[calc(100dvh-8rem)]"
+      >
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground-faint">
           Layout
         </p>
@@ -140,10 +163,11 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
               key={opt.value}
               type="button"
               onClick={() => onSettingsChange({ layout: opt.value })}
+              aria-pressed={effectiveLayout === opt.value}
               className={cn(
                 'flex w-full flex-col rounded-md border px-3 py-2 text-left transition-colors',
                 effectiveLayout === opt.value
-                  ? 'bg-accent/10 border-accent'
+                  ? 'border-accent bg-accent/10'
                   : 'border-border hover:bg-surface-2',
               )}
             >
@@ -155,7 +179,7 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
 
         {coverRelevant && (
           <div className="mt-3 space-y-2">
-            <label className="flex items-center gap-2 text-sm text-foreground">
+            <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm text-foreground">
               <input
                 type="checkbox"
                 checked={settings.coverEnabled}
@@ -203,7 +227,7 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
           </div>
         )}
 
-        <label className="mt-3 flex items-center gap-2 text-sm text-foreground">
+        <label className="mt-3 flex min-h-8 cursor-pointer items-center gap-2 text-sm text-foreground">
           <input
             type="checkbox"
             checked={settings.showBadge}
@@ -273,6 +297,7 @@ function ColorPanel({
 }: Pick<ScanToolbarProps, 'tool' | 'activeColor' | 'onColorChange' | 'selectedHighlight'> & {
   onClose: () => void
 }) {
+  useCloseOnEscape(onClose)
   const annotationKind =
     selectedHighlight?.kind ?? (tool === 'underline' ? 'underline' : 'highlight')
   const colors = annotationKind === 'underline' ? UNDERLINE_COLORS : HIGHLIGHT_COLORS
@@ -332,91 +357,190 @@ function ColorPanel({
   )
 }
 
+function ToolButton({
+  active,
+  disabled,
+  onClick,
+  title,
+  label,
+  children,
+}: {
+  active: boolean
+  disabled: boolean
+  onClick: () => void
+  title: string
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      aria-label={label}
+      aria-pressed={active}
+      className={cn(
+        'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-all disabled:opacity-40',
+        active
+          ? 'bg-accent text-accent-foreground shadow-sm'
+          : 'text-foreground-muted hover:bg-surface-2 hover:text-foreground',
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function PageNav({
+  hasDoc,
+  currentPage,
+  numPages,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+  labelClassName,
+}: Pick<
+  ScanToolbarProps,
+  'hasDoc' | 'currentPage' | 'numPages' | 'canPrev' | 'canNext' | 'onPrev' | 'onNext'
+> & { labelClassName: string }) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
+        onClick={onPrev}
+        disabled={!hasDoc || !canPrev}
+        title="Previous page"
+        aria-label="Previous page"
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </Button>
+      <span
+        className={cn('text-center tabular-nums text-foreground-muted', labelClassName)}
+        aria-live="polite"
+      >
+        {hasDoc ? `${currentPage} / ${numPages}` : '– / –'}
+      </span>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
+        onClick={onNext}
+        disabled={!hasDoc || !canNext}
+        title="Next page"
+        aria-label="Next page"
+      >
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+    </>
+  )
+}
+
+function ZoomControls({
+  hasDoc,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+}: Pick<ScanToolbarProps, 'hasDoc' | 'zoom' | 'onZoomIn' | 'onZoomOut'>) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
+        disabled={!hasDoc}
+        onClick={onZoomOut}
+        title="Zoom out"
+        aria-label="Zoom out"
+      >
+        <ZoomOut className="h-4 w-4" />
+      </Button>
+      <span
+        className={cn(
+          'min-w-[3rem] px-1 text-center text-xs tabular-nums text-foreground-muted',
+          !hasDoc && 'opacity-40',
+        )}
+      >
+        {Math.round(zoom * 100)}%
+      </span>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
+        disabled={!hasDoc}
+        onClick={onZoomIn}
+        title="Zoom in"
+        aria-label="Zoom in"
+      >
+        <ZoomIn className="h-4 w-4" />
+      </Button>
+    </>
+  )
+}
+
 export default function ScanToolbar(props: ScanToolbarProps) {
-  const {
-    hasDoc,
-    tool,
-    onToolChange,
-    activeColor,
-    zoom,
-    onZoomIn,
-    onZoomOut,
-    currentPage,
-    numPages,
-    canPrev,
-    canNext,
-    onPrev,
-    onNext,
-    selectedCount,
-    onOpenSidebar,
-  } = props
+  const { hasDoc, tool, onToolChange, activeColor, selectedCount, onOpenSidebar, onExport } = props
   const [exportOpen, setExportOpen] = useState(false)
   const [colorOpen, setColorOpen] = useState(false)
 
+  const runExport = async () => {
+    const ok = await onExport()
+    // A failure is explained by the studio's notice, which this panel (and its
+    // click-catching backdrop) would otherwise cover.
+    if (!ok) setExportOpen(false)
+    return ok
+  }
+
   return (
     <>
+      {/* One layout at every width: the menu button sits in the flex flow, the
+          tools keep their natural width, and the right group only takes the
+          space left over (so it can never squeeze or overlap the tools). */}
       <div className="relative flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-2 sm:px-4">
-        {/* Left: tools */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1 lg:pr-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute left-2 h-8 w-8 md:hidden"
-            onClick={onOpenSidebar}
-            title="Browse PDFs"
-          >
-            <Menu className="h-4 w-4" />
-          </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-9 w-9 shrink-0 md:hidden"
+          onClick={onOpenSidebar}
+          title="Browse PDFs"
+          aria-label="Browse PDFs"
+        >
+          <Menu className="h-4 w-4" />
+        </Button>
 
+        {/* Tools: on wide panes they hug the centred page nav. */}
+        <div className="flex shrink-0 items-center gap-1 lg:min-w-0 lg:flex-1 lg:justify-end lg:pr-2">
           <div className="inline-flex rounded-lg border border-border bg-surface-1 p-1 shadow-sm">
-            <button
-              type="button"
+            <ToolButton
+              active={tool === 'draw'}
               disabled={!hasDoc}
               onClick={() => onToolChange('draw')}
               title="Highlight (drag)"
-              aria-label="Draw highlight"
-              aria-pressed={tool === 'draw'}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-all disabled:opacity-40',
-                tool === 'draw'
-                  ? 'bg-accent text-accent-foreground shadow-sm'
-                  : 'text-foreground-muted hover:bg-surface-2 hover:text-foreground',
-              )}
+              label="Draw highlight"
             >
               <Highlighter className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
+            </ToolButton>
+            <ToolButton
+              active={tool === 'underline'}
               disabled={!hasDoc}
               onClick={() => onToolChange('underline')}
               title="Underline (drag under text)"
-              aria-label="Draw underline"
-              aria-pressed={tool === 'underline'}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-all disabled:opacity-40',
-                tool === 'underline'
-                  ? 'bg-accent text-accent-foreground shadow-sm'
-                  : 'text-foreground-muted hover:bg-surface-2 hover:text-foreground',
-              )}
+              label="Draw underline"
             >
               <Underline className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
+            </ToolButton>
+            <ToolButton
+              active={tool === 'select'}
               disabled={!hasDoc}
               onClick={() => onToolChange('select')}
               title="Select, move and resize highlights"
-              aria-label="Select and move highlights"
-              aria-pressed={tool === 'select'}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-all disabled:opacity-40',
-                tool === 'select'
-                  ? 'bg-accent text-accent-foreground shadow-sm'
-                  : 'text-foreground-muted hover:bg-surface-2 hover:text-foreground',
-              )}
+              label="Select and move highlights"
             >
               <Move className="h-4 w-4" />
-            </button>
+            </ToolButton>
           </div>
 
           <div className="relative ml-1">
@@ -430,6 +554,7 @@ export default function ScanToolbar(props: ScanToolbarProps) {
               title="Choose annotation colour"
               aria-label="Choose annotation colour"
               aria-expanded={colorOpen}
+              aria-haspopup="dialog"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-1 px-2 text-foreground-muted shadow-sm transition-colors hover:bg-surface-2 hover:text-foreground disabled:opacity-40"
             >
               <Palette className="h-4 w-4" />
@@ -443,64 +568,16 @@ export default function ScanToolbar(props: ScanToolbarProps) {
           </div>
         </div>
 
-        {/* Center: page nav */}
-        {hasDoc && (
-          <div className="hidden items-center gap-1 rounded-lg border border-border bg-surface-1 p-1 shadow-sm lg:flex">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={onPrev}
-              disabled={!canPrev}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="min-w-[72px] text-center text-sm tabular-nums text-foreground-muted">
-              {currentPage} / {numPages}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={onNext}
-              disabled={!canNext}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
+        {/* Centre (wide panes): page nav. Always rendered, disabled until a PDF
+            loads, so nothing shifts when one does. */}
+        <div className="hidden shrink-0 items-center gap-1 rounded-lg border border-border bg-surface-1 p-1 shadow-sm lg:flex">
+          <PageNav {...props} labelClassName="min-w-[72px] text-sm" />
+        </div>
 
-        {/* Right: zoom + export */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        {/* Right: zoom (wide panes) + export */}
+        <div className="ml-auto flex shrink-0 items-center justify-end gap-1 lg:ml-0 lg:min-w-0 lg:flex-1">
           <div className="hidden items-center gap-0.5 rounded-lg border border-border bg-surface-1 p-1 shadow-sm lg:flex">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              disabled={!hasDoc}
-              onClick={onZoomOut}
-              title="Zoom out"
-            >
-              <ZoomOut className="h-4 w-4" />
-            </Button>
-            <span
-              className={cn(
-                'min-w-[3rem] px-1 text-center text-xs text-foreground-muted',
-                !hasDoc && 'opacity-40',
-              )}
-            >
-              {Math.round(zoom * 100)}%
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              disabled={!hasDoc}
-              onClick={onZoomIn}
-              title="Zoom in"
-            >
-              <ZoomIn className="h-4 w-4" />
-            </Button>
+            <ZoomControls {...props} />
           </div>
 
           <div className="relative">
@@ -512,63 +589,44 @@ export default function ScanToolbar(props: ScanToolbarProps) {
                 setColorOpen(false)
                 setExportOpen((v) => !v)
               }}
+              title="Export"
+              aria-label={
+                selectedCount > 0
+                  ? `Export ${selectedCount} selected ${selectedCount === 1 ? 'page' : 'pages'}`
+                  : 'Export'
+              }
+              aria-expanded={exportOpen}
+              aria-haspopup="dialog"
             >
               <Download className="h-4 w-4" />
               <span className="hidden lg:inline">Export</span>
               {selectedCount > 0 && (
-                <span className="bg-accent-foreground/20 rounded-full px-1.5 text-[11px]">
+                <span className="rounded-full bg-accent-foreground/20 px-1.5 text-[11px]">
                   {selectedCount}
                 </span>
               )}
             </Button>
-            {exportOpen && <ExportPanel {...props} onClose={() => setExportOpen(false)} />}
+            {exportOpen && (
+              <ExportPanel {...props} onExport={runExport} onClose={() => setExportOpen(false)} />
+            )}
           </div>
         </div>
       </div>
 
-      {/* Compact secondary row: retained until the viewer pane is wide enough for
-          navigation, colours and zoom to fit comfortably in the primary row. */}
-      {hasDoc && (
-        <div className="flex items-center gap-2 overflow-x-auto border-b border-border bg-background px-2 py-1.5 lg:hidden">
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={onPrev}
-              disabled={!canPrev}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="min-w-[60px] text-center text-xs tabular-nums text-foreground-muted">
-              {currentPage} / {numPages}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={onNext}
-              disabled={!canNext}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-
-          <div className="h-5 w-px shrink-0 bg-border" />
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onZoomOut}>
-              <ZoomOut className="h-4 w-4" />
-            </Button>
-            <span className="min-w-[3rem] text-center text-xs tabular-nums text-foreground-muted">
-              {Math.round(zoom * 100)}%
-            </span>
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onZoomIn}>
-              <ZoomIn className="h-4 w-4" />
-            </Button>
-          </div>
+      {/* Secondary row for narrower panes (page nav + zoom don't fit beside the
+          tools). Always rendered — disabled until a PDF loads — so the viewer
+          doesn't jump down when the first PDF arrives. */}
+      <div className="flex h-11 shrink-0 items-center gap-2 overflow-x-auto border-b border-border bg-background px-2 lg:hidden">
+        <div className="flex shrink-0 items-center gap-1">
+          <PageNav {...props} labelClassName="min-w-[60px] text-xs" />
         </div>
-      )}
+
+        <div className="h-5 w-px shrink-0 bg-border" />
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <ZoomControls {...props} />
+        </div>
+      </div>
     </>
   )
 }

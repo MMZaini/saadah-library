@@ -56,10 +56,13 @@ async function getDatasetVersion(): Promise<string> {
     try {
       const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
       const res = await fetch(`${basePath}/data/thaqalayn/current/manifest.json`)
-      if (!res.ok) return 'unknown'
+      if (!res.ok) throw new Error(`manifest ${res.status}`)
       const manifest = (await res.json()) as { version?: string }
       return manifest.version || 'unknown'
     } catch {
+      // Don't memoize a failure (e.g. offline for a moment): the next call
+      // retries instead of keying every cache entry to 'unknown' all session.
+      datasetVersionPromise = null
       return 'unknown'
     }
   })()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SCAN_BOOKS, COVER_OPTIONS, getScanBookByPath } from '../../lib/scan-sources.ts'
+import { SCAN_BOOKS } from '../../lib/scan-sources.ts'
 import { getAllKnownPdfPaths } from '../../lib/book-pdfs.ts'
 
 const knownPaths = new Set(getAllKnownPdfPaths())
@@ -38,17 +38,5 @@ describe('scan sources', () => {
     expect(byId['Uyun-akhbar-al-Rida-Volume-1-Saduq'].volumes.length).toBe(3)
     // Volume 5 of Man lā yaḥḍuruh has no scanned PDF, so only 4 surface.
     expect(byId['Man-La-Yahduruh-al-Faqih'].volumes.length).toBe(4)
-  })
-
-  it('maps a known path back to its book', () => {
-    const book = getScanBookByPath('/pdfs/books/al-kafi/volume-3.pdf')
-    expect(book?.bookId).toBe('Al-Kafi-Volume-1-Kulayni')
-  })
-
-  it('offers one cover option per book', () => {
-    expect(COVER_OPTIONS.length).toBe(SCAN_BOOKS.length)
-    for (const option of COVER_OPTIONS) {
-      expect(option.cover.startsWith('/covers/')).toBe(true)
-    }
   })
 })

@@ -77,7 +77,7 @@ export default function AlKafiPage() {
   const selectedPdfUrl = getPdfUrlForVolume('Al-Kafi', selectedPdfVolume)
 
   return (
-    <main className="min-h-screen">
+    <div>
       {/* Book header */}
       <section className="mx-auto mt-6 max-w-5xl px-4 sm:px-6">
         <div className="rounded-lg border border-border bg-surface-1 p-5 sm:p-6">
@@ -195,6 +195,6 @@ export default function AlKafiPage() {
           </Suspense>
         </section>
       )}
-    </main>
+    </div>
   )
 }

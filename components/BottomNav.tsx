@@ -15,10 +15,10 @@ import { cn } from '@/lib/utils'
  * the TopBar shows as an icon cluster on desktop, so the mobile TopBar can keep
  * just the brand + search.
  *
- * Routing is basePath-sensitive and mirrors TopBar exactly: Home/Bookmarks go
- * through Next <Link> (which applies the /read basePath), while Scans/Narrators
- * are root-level tools reached with raw <a> anchors. Active state is derived
- * from the basePath-stripped pathname.
+ * Routing mirrors TopBar: the library home lives under the /read prefix
+ * (withBasePath), while Bookmarks, Narrators and Scans are root-level routes
+ * (see middleware.ts). All are client-side <Link>s. Active state is derived
+ * from the prefix-stripped pathname.
  */
 export default function BottomNav() {
   const pathname = stripBasePath(usePathname() || '/')
@@ -59,7 +59,8 @@ export default function BottomNav() {
 
       <nav
         aria-label="Primary"
-        className="bg-background/95 supports-[backdrop-filter]:bg-background/80 fixed inset-x-0 bottom-0 z-50 border-t border-border pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        // See-through with a backdrop blur, matching the TopBar.
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-border pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       >
         <div className="flex h-16 items-stretch">
           <Link
@@ -87,24 +88,30 @@ export default function BottomNav() {
             <span>Bookmarks</span>
           </Link>
 
-          {/* Raw anchors target root-level tools instead of basePath-prefixed routes. */}
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a
+          <Link
             href="/narrators"
             className={tabClass(isNarrators)}
             aria-current={isNarrators ? 'page' : undefined}
           >
             <UserSearch className="h-5 w-5 shrink-0" />
             <span>Narrators</span>
-          </a>
+          </Link>
 
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href="/scans" className={tabClass(false)}>
+          <Link
+            href="/scans"
+            className={tabClass(isScansPage)}
+            aria-current={isScansPage ? 'page' : undefined}
+          >
             <LuNotebookPen className="h-5 w-5 shrink-0" />
             <span>Scans</span>
-          </a>
+          </Link>
 
-          <button type="button" onClick={toggleSettings} className={tabClass(isSettingsOpen)}>
+          <button
+            type="button"
+            onClick={toggleSettings}
+            className={tabClass(isSettingsOpen)}
+            aria-expanded={isSettingsOpen}
+          >
             <Settings className="h-5 w-5 shrink-0" />
             <span>Settings</span>
           </button>
