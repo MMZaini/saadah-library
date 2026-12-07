@@ -74,6 +74,7 @@ export default function NarratorBookmarkCard({ bookmark, className }: NarratorBo
           size="sm"
           onClick={() => removeNarratorBookmark(bookmark.id)}
           title="Remove bookmark"
+          aria-label="Remove bookmark"
           className="shrink-0 text-bookmark hover:text-bookmark"
         >
           <Bookmark className="h-3.5 w-3.5 fill-current" />
@@ -109,7 +110,7 @@ export default function NarratorBookmarkCard({ bookmark, className }: NarratorBo
             <textarea
               value={notesValue}
               onChange={(e) => setNotesValue(e.target.value)}
-              className="w-full resize-none rounded-md border border-border bg-surface-1 p-2 text-sm text-foreground placeholder:text-foreground-faint focus:border-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+              className="w-full resize-none rounded-md border border-border bg-surface-1 p-2 text-sm text-foreground placeholder:text-foreground-faint focus-visible:border-foreground-faint focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               rows={3}
               placeholder="Add your personal notes about this narrator…"
               autoFocus

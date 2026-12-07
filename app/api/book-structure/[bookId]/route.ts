@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getStructure } from '@/lib/server-book-structure'
+import { UnknownBookError } from '@/lib/data/server-repository'
 
 // ── Route handler ────────────────────────────────────────────────────────
 
@@ -35,7 +36,11 @@ export async function GET(
         },
       },
     )
-  } catch {
+  } catch (error) {
+    if (error instanceof UnknownBookError) {
+      return NextResponse.json({ error: 'Book not found' }, { status: 404 })
+    }
+    console.warn('[api/book-structure] request failed:', error)
     return NextResponse.json({ error: 'Failed to build book structure' }, { status: 500 })
   }
 }

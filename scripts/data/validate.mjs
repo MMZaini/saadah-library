@@ -30,6 +30,13 @@ async function resolveReleaseDir() {
   return path.join(RELEASES_ROOT, pointer.version)
 }
 
+function countStructureChapters(structure) {
+  return Object.values(structure).reduce(
+    (sum, category) => sum + Object.keys(category.chapters || {}).length,
+    0,
+  )
+}
+
 function countStructureHadiths(structure) {
   return Object.values(structure).reduce(
     (sum, category) => sum + Number(category.totalHadiths || 0),
@@ -103,6 +110,19 @@ async function validateRelease(releaseDir) {
         bookId: book.bookId,
         structure: countStructureHadiths(structure),
         hadiths: hadiths.length,
+      })
+    }
+
+    // Every chapter route (/chapter/<categoryId>/<chapterInCategoryId>) needs
+    // its own structure entry, or it can't be reached from the chapter lists.
+    const chapterIds = new Set(
+      hadiths.map((hadith) => `${hadith.categoryId}|${hadith.chapterInCategoryId || 0}`),
+    )
+    if (countStructureChapters(structure) !== chapterIds.size) {
+      addIssue(issues, 'error', 'structure chapter count differs from distinct volume chapters', {
+        bookId: book.bookId,
+        structure: countStructureChapters(structure),
+        chapters: chapterIds.size,
       })
     }
 

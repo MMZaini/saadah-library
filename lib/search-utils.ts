@@ -173,25 +173,6 @@ export function matchesSearchMode({
 }
 
 /**
- * Checks if a hadith text matches an Arabic search query
- * @param hadithText - The hadith text (Arabic or English)
- * @param searchQuery - The search query
- * @returns true if there's a match
- */
-export function matchesArabicText(
-  hadithText: string | null | undefined,
-  searchQuery: string,
-): boolean {
-  if (!hadithText || !searchQuery) return false
-  // Normalize both hadith text and query for accent/diacritic-insensitive matching
-  const normalizedHadith = normalizeArabic(hadithText)
-  const normalizedQuery = normalizeArabic(searchQuery)
-
-  // Simple includes check is good for phrase and word matching when both sides are normalized
-  return normalizedHadith.includes(normalizedQuery)
-}
-
-/**
  * Generate morphological variants of an Arabic word for flexible matching
  * This handles common prefixes, suffixes, and patterns in Arabic
  * @param word - The normalized Arabic word
@@ -335,47 +316,55 @@ export function flexibleArabicWordMatch(arabicText: string, searchWord: string):
   return false
 }
 
+// Marks ignored when matching: the harakat/Quranic-mark ranges the release
+// generator strips (scripts/data/shared.mjs normalizeArabic), tatweel, and Latin
+// combining marks (the generator's NFKD splits stray accents such as ´ into a
+// space plus a combining mark). Keep these in step with the generator: the
+// server matches queries against search shards pre-normalised at build time.
+const ARABIC_MARKS =
+  /[\u0300-\u036F\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u0640]/g
+
+// Punctuation and symbols (Latin and Arabic alike) separate words.
+const WORD_SEPARATOR_CHAR = /[\s\p{P}\p{S}]/u
+
 /**
- * Normalize Arabic text for search: lowercases, strips diacritics (harakat),
- * normalizes common letter variants (alef forms, hamza, ya/alef maqsura, taa marbuta),
- * and removes common punctuation and tatweel.
+ * Normalize Arabic text for search: lowercases, strips diacritics (harakat)
+ * and tatweel, folds letter variants (alef forms, hamza carriers, ya/alef
+ * maqsura, taa marbuta, Persian yeh/kaf) and turns punctuation into spaces.
+ *
+ * Normalizing raw text gives the same result as normalizing the generator's
+ * pre-normalised search shard text, so the server stage (shards) and the
+ * client re-filter (raw text) always agree.
  */
 export function normalizeArabic(input: string | null | undefined): string {
   if (!input) return ''
-  let s = String(input).toLowerCase().trim()
-
-  // Remove Arabic diacritics (064B-0652) and superscript alef (0670) and tatweel (0640)
-  s = s.replace(/[\u064B-\u0652\u0670\u0640]/g, '')
-
-  // Normalize alef variants to bare alef (ا)
-  s = s.replace(/[\u0622\u0623\u0625\u0671]/g, '\u0627')
-
-  // Normalize taa marbuta (ة) to ha (ه) to help matching
-  s = s.replace(/\u0629/g, '\u0647')
-
-  // Normalize alef maqsura (ى) and Persian yeh (ی) to Arabic ya (ي)
-  s = s.replace(/[\u0649\u06CC]/g, '\u064A')
-
-  // Normalize Persian kaf (ک) to Arabic kaf (ك)
-  s = s.replace(/\u06A9/g, '\u0643')
-
-  // Normalize hamza forms to bare hamza (ء)
-  s = s.replace(/[\u0624\u0626\u0621]/g, '\u0621')
-
-  // Remove common Arabic punctuation and control marks
-  s = s.replace(/[\u060C\u061B\u061F\u06D4\u200C\u200D]/g, '')
-
-  // Collapse multiple spaces
-  s = s.replace(/\s+/g, ' ')
-
-  return s
+  return (
+    String(input)
+      .toLowerCase()
+      .replace(ARABIC_MARKS, '')
+      // Alef variants (آ أ إ ٱ) → bare alef
+      .replace(/[\u0622\u0623\u0625\u0671]/g, '\u0627')
+      // Taa marbuta → ha
+      .replace(/\u0629/g, '\u0647')
+      // Alef maqsura and Persian yeh → Arabic ya
+      .replace(/[\u0649\u06CC]/g, '\u064A')
+      // Persian kaf → Arabic kaf
+      .replace(/\u06A9/g, '\u0643')
+      // Hamza carriers → their carrier letter (ؤ → و, ئ → ي), as the generator does
+      .replace(/\u0624/g, '\u0648')
+      .replace(/\u0626/g, '\u064A')
+      // Zero-width joiners
+      .replace(/[\u200C\u200D]/g, '')
+      .replace(/[\p{P}\p{S}]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 /**
  * Normalize Arabic names using the same contract as the rijal data builder.
- * This is deliberately separate from general hadith normalization: narrator
- * artifacts reduce hamza-on-waw/ya to carrier letters, whereas hadith search
- * has historically reduced both to bare hamza.
+ * Kept separate from general hadith normalization: names additionally drop
+ * every non-Arabic character, so Latin text never leaks into name matching.
  */
 export function normalizeArabicNarratorName(input: string | null | undefined): string {
   if (!input) return ''
@@ -526,56 +515,6 @@ export function getWordSynonyms(word: string): string[] {
   return ISLAMIC_SYNONYMS[lowerWord] || []
 }
 
-/**
- * Enhanced flexible matching for English text with synonyms and better stemming
- */
-export function flexibleEnglishMatch(
-  text: string,
-  searchWords: string[],
-  options: {
-    caseInsensitive?: boolean
-    useSynonyms?: boolean
-    useStemming?: boolean
-  } = {},
-): boolean {
-  const { caseInsensitive = true, useSynonyms = true, useStemming = true } = options
-
-  const processText = caseInsensitive ? text.toLowerCase() : text
-
-  return searchWords.every((searchWord) => {
-    const processedSearchWord = caseInsensitive ? searchWord.toLowerCase() : searchWord
-
-    // Direct match
-    if (processText.includes(processedSearchWord)) {
-      return true
-    }
-
-    // Synonym matching
-    if (useSynonyms) {
-      const synonyms = getWordSynonyms(processedSearchWord)
-      for (const synonym of synonyms) {
-        const processedSynonym = caseInsensitive ? synonym.toLowerCase() : synonym
-        if (processText.includes(processedSynonym)) {
-          return true
-        }
-      }
-    }
-
-    // Stemming-based matching
-    if (useStemming) {
-      const stemVariations = stemEnglishWord(processedSearchWord)
-      for (const variation of stemVariations) {
-        const processedVariation = caseInsensitive ? variation.toLowerCase() : variation
-        if (processText.includes(processedVariation)) {
-          return true
-        }
-      }
-    }
-
-    return false
-  })
-}
-
 // (duplicate simple flexibleArabicWordMatch removed — keeping the improved implementation above)
 
 /**
@@ -670,12 +609,12 @@ function highlightArabicSegments(
     while (normIdx < normLen && origIdx < origLen) {
       const nc = normText[normIdx]
       const oc = text[origIdx]
-      // normalizeArabic() trims, so a lone whitespace char would collapse to ''
-      // and be treated as a stripped diacritic — desyncing the map against
-      // normText, which keeps single spaces. Normalize any whitespace to a
-      // single space so the two stay aligned. Collapsed runs of whitespace fall
+      // normalizeArabic() trims, so a lone whitespace or punctuation char would
+      // collapse to '' and be treated as a stripped diacritic — desyncing the
+      // map against normText, where it became a space. Map such chars to a
+      // single space so the two stay aligned. Collapsed runs of separators fall
       // through the mismatch branch below and are skipped.
-      const normOc = /\s/.test(oc) ? ' ' : normalizeArabic(oc)
+      const normOc = WORD_SEPARATOR_CHAR.test(oc) ? ' ' : normalizeArabic(oc)
 
       if (normOc === '') {
         // This original char is stripped during normalization (diacritics, etc.)
@@ -720,11 +659,11 @@ function highlightArabicSegments(
 
     if (origStart == null || origEnd == null) continue
 
-    // Extend origEnd to include any trailing diacritics, but never whitespace
-    // (normalizeArabic trims, so a space also normalizes to '').
+    // Extend origEnd to include any trailing diacritics, but never whitespace or
+    // punctuation (normalizeArabic trims, so those also normalize to '').
     while (origEnd + 1 < text.length) {
       const next = text[origEnd + 1]
-      if (/\s/.test(next) || normalizeArabic(next) !== '') break
+      if (WORD_SEPARATOR_CHAR.test(next) || normalizeArabic(next) !== '') break
       origEnd++
     }
 

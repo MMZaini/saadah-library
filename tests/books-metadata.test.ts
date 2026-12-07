@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { BOOK_ID_BY_NUMERIC_ID, books, getCoverForBookId } from '../lib/books'
+import { BOOK_ID_BY_NUMERIC_ID, books, getBookForBookId, getCoverForBookId } from '../lib/books'
 import { getBookConfig, getBookIdFromUrlSlug } from '../lib/books-config'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -73,6 +73,20 @@ describe('homepage book metadata', () => {
     expect(getCoverForBookId('Al-Kafi-Volume-1-Kulayni')).toBe('/covers/1-round.jpeg')
     expect(getCoverForBookId('Nahj-al-Balagha-Radi')).toBe('/covers/32-round.jpeg')
     expect(getCoverForBookId('Unknown-Book')).toBeUndefined()
+  })
+
+  // Exact-id matching: same-titled works resolve to their own entries, and a
+  // volume id (what a book page holds) resolves through the work's config.
+  it('resolves homepage metadata by dataset id, not by title', () => {
+    expect(getBookForBookId('Al-Amali-Mufid')?.id).toBe(3)
+    expect(getBookForBookId('Al-Amali-Saduq')?.id).toBe(4)
+    expect(getBookForBookId('Kitab-al-Ghayba-Numani')?.id).toBe(7)
+    expect(getBookForBookId('Kitab-al-Ghayba-Tusi')?.id).toBe(8)
+    expect(getBookForBookId('Man-La-Yahduruh-al-Faqih-Volume-1-Saduq')?.id).toBe(5)
+    expect(getBookForBookId('Al-Kafi-Volume-5-Kulayni')?.id).toBe(1)
+    expect(getBookForBookId('Uyun-akhbar-al-Rida-Volume-2-Saduq')?.id).toBe(2)
+    expect(getBookForBookId('Unknown-Book')).toBeUndefined()
+    expect(getBookForBookId('')).toBeUndefined()
   })
 
   // Regression guard: every book in the active dataset must be reachable from

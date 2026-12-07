@@ -11,7 +11,6 @@ import {
   getBookConfig,
   getBookIdFromUrlSlug,
   getBookUrlSlug,
-  isMultiVolumeBook,
   searchContextHasGradings,
   volumesHaveGradings,
 } from '../lib/books-config'
@@ -88,12 +87,37 @@ describe('book configuration', () => {
 
   it('returns null for unknown books', () => {
     expect(getBookConfig('Some-Random-Book')).toBeNull()
+    expect(getBookConfig('')).toBeNull()
   })
 
-  it('classifies multi-volume books via prefix matching', () => {
-    expect(isMultiVolumeBook('Al-Kafi-Volume-8-Kulayni')).toBe(true)
-    expect(isMultiVolumeBook('Man-La-Yahduruh-al-Faqih-Volume-2-Saduq')).toBe(true)
-    expect(isMultiVolumeBook('Al-Tawhid-Saduq')).toBe(false)
+  // Pages call getBookConfig in render and feed the config / its volumes into
+  // effect deps; a fresh object per call refetched and reset state.
+  it('returns the same config object (and volumes array) on every call', () => {
+    expect(getBookConfig('Al-Tawhid-Saduq')).toBe(getBookConfig('Al-Tawhid-Saduq'))
+    expect(getBookConfig('Al-Tawhid-Saduq')?.volumes).toBe(
+      getBookConfig('Al-Tawhid-Saduq')?.volumes,
+    )
+    expect(getBookConfig('Al-Kafi-Volume-2-Kulayni')).toBe(
+      getBookConfig('Al-Kafi-Volume-7-Kulayni'),
+    )
+  })
+
+  it('gives every routable book a canonical, distinct display name', () => {
+    const nameByWork = new Map<string, string>()
+    for (const bookId of Object.values(URL_TO_BOOK_ID_MAP)) {
+      const config = getBookConfig(bookId)
+      expect(config, `no config for ${bookId}`).not.toBeNull()
+      expect(config!.englishName).not.toBe(bookId)
+      nameByWork.set(config!.bookId, config!.englishName)
+    }
+    const names = [...nameByWork.values()]
+    expect(new Set(names).size).toBe(names.length)
+
+    // Works that share a title on the homepage must still be told apart.
+    expect(getBookConfig('Al-Amali-Mufid')?.englishName).toBe('Al-Amālī (Mufīd)')
+    expect(getBookConfig('Al-Amali-Saduq')?.englishName).toBe('Al-Amālī (Ṣaduq)')
+    expect(getBookConfig('Kitab-al-Ghayba-Numani')?.englishName).toBe('Kitāb al-Ghayba (Nuʿmānī)')
+    expect(getBookConfig('Kitab-al-Ghayba-Tusi')?.englishName).toBe('Kitāb al-Ghayba (Ṭūsī)')
   })
 
   it('declares volume counts matching the volume lists', () => {

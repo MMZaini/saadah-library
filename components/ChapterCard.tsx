@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { cn, pluralize } from '@/lib/utils'
 
@@ -13,12 +13,19 @@ interface ChapterCardProps {
   hadithCount: number
   /** Client-side navigation for a plain left click. */
   onNavigate: () => void
-  /** Warm the chapter's data once the pointer settles on the card. */
+  /**
+   * Warm the chapter's data. Called when the card is pressed or keyboard-
+   * focused — not on hover, so sweeping the pointer across a grid that spans
+   * several volumes doesn't start a multi-MB download per volume.
+   */
   onPrefetch?: () => void
 }
 
-// A short dwell so sweeping the cursor across the grid doesn't flash every card.
-const REVEAL_DELAY_MS = 150
+// A dwell before revealing, so sweeping the cursor across the grid doesn't
+// flash every card it passes.
+const REVEAL_DELAY_MS = 250
+// Keep a revealed title clear of the sticky TopBar when it opens upwards.
+const TOP_CLEARANCE_PX = 72
 
 const canHover = () =>
   typeof window !== 'undefined' &&
@@ -31,25 +38,30 @@ function CardBody({
   hadithCount,
   clampTitle,
   titleRef,
+  className,
 }: Pick<ChapterCardProps, 'number' | 'title' | 'hadithCount'> & {
   clampTitle: boolean
-  titleRef?: React.Ref<HTMLHeadingElement>
+  titleRef?: React.Ref<HTMLParagraphElement>
+  className?: string
 }) {
   return (
-    <div className="flex h-full gap-3">
-      <span className="mt-px inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 px-1.5 text-xs font-semibold tabular-nums text-foreground-muted">
+    <div className={cn('flex gap-3', className)}>
+      {/* Fixed width (fits three digits) so titles line up across cards. */}
+      <span className="mt-px inline-flex h-6 min-w-[2.25rem] shrink-0 items-center justify-center rounded-full bg-surface-2 px-1 text-xs font-semibold tabular-nums text-foreground-muted">
         {number}
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
-        <h4
+        <p
           ref={titleRef}
           className={cn(
             'font-semibold leading-snug text-foreground',
-            clampTitle && 'sm:line-clamp-3',
+            // Clamp only where hovering can reveal the rest; touch devices show
+            // the whole title.
+            clampTitle && 'sm:[@media(hover:hover)]:line-clamp-3',
           )}
         >
           {title}
-        </h4>
+        </p>
         <div className="mt-auto flex items-center justify-between pt-3 text-sm text-foreground-muted">
           <span className="flex items-center gap-2 font-medium">
             <span className="h-2 w-2 rounded-full bg-accent" aria-hidden />
@@ -63,12 +75,15 @@ function CardBody({
 }
 
 /**
- * One chapter in a category grid. On phones (single column) the full title is
- * shown. From `sm` up titles are clamped to three lines; hovering (after a short
- * dwell) or keyboard-focusing a clamped card reveals the full title in a layer
- * drawn *over* the grid, so the card never changes size and nothing around it
- * moves. The layer is a child of the link, so the pointer never "leaves" the
- * card while it's over the revealed part, and clicking it still navigates.
+ * One chapter in a category grid. On devices that can hover, titles are
+ * clamped to three lines from `sm` up; resting the pointer on a clamped card
+ * (after a short dwell) or keyboard-focusing it reveals the full title in a
+ * layer drawn *over* the grid, so the card never changes size and nothing
+ * around it moves. The layer opens downwards, or upwards when it would run
+ * past the bottom of the viewport; Escape dismisses it. It is a child of the
+ * link, so the pointer never "leaves" the card over the revealed part and
+ * clicking it still navigates. Touch devices never clamp, so they need no
+ * reveal.
  */
 export default function ChapterCard({
   href,
@@ -78,15 +93,44 @@ export default function ChapterCard({
   onNavigate,
   onPrefetch,
 }: ChapterCardProps) {
-  const titleRef = useRef<HTMLHeadingElement>(null)
+  const titleRef = useRef<HTMLParagraphElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
   const timerRef = useRef<number | null>(null)
   const [revealed, setRevealed] = useState(false)
+  const [opensUp, setOpensUp] = useState(false)
 
   useEffect(() => {
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current)
     }
   }, [])
+
+  // Escape closes the reveal whether it came from hover or keyboard focus.
+  useEffect(() => {
+    if (!revealed) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRevealed(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [revealed])
+
+  // Measure before paint: flip upwards if the layer would be cut off by the
+  // bottom of the viewport and there's room above.
+  useLayoutEffect(() => {
+    if (!revealed) {
+      setOpensUp(false)
+      return
+    }
+    const overlay = overlayRef.current
+    const card = overlay?.parentElement
+    if (!overlay || !card) return
+    const overlayRect = overlay.getBoundingClientRect()
+    const cardRect = card.getBoundingClientRect()
+    const overflowsBottom = cardRect.top + overlayRect.height > window.innerHeight
+    const fitsAbove = cardRect.bottom - overlayRect.height >= TOP_CLEARANCE_PX
+    setOpensUp(overflowsBottom && fitsAbove)
+  }, [revealed])
 
   const isTitleClamped = () => {
     const el = titleRef.current
@@ -114,18 +158,22 @@ export default function ChapterCard({
         e.preventDefault()
         onNavigate()
       }}
+      onPointerDown={(e) => {
+        if (e.button === 0) onPrefetch?.()
+      }}
       onMouseEnter={() => {
         if (!canHover()) return
         cancelReveal()
         timerRef.current = window.setTimeout(() => {
           timerRef.current = null
-          onPrefetch?.()
           if (isTitleClamped()) setRevealed(true)
         }, REVEAL_DELAY_MS)
       }}
       onMouseLeave={hide}
       onFocus={(e) => {
-        if (e.currentTarget.matches(':focus-visible') && isTitleClamped()) setRevealed(true)
+        if (!e.currentTarget.matches(':focus-visible')) return
+        onPrefetch?.()
+        if (isTitleClamped()) setRevealed(true)
       }}
       onBlur={hide}
       className={cn(
@@ -140,14 +188,26 @@ export default function ChapterCard({
         hadithCount={hadithCount}
         clampTitle
         titleRef={titleRef}
+        className="h-full"
       />
 
       {revealed && (
         <div
+          ref={overlayRef}
           aria-hidden
-          className="absolute -inset-x-px -top-px z-20 min-h-[calc(100%+2px)] rounded-xl border border-foreground-faint bg-surface-1 p-4 shadow-xl duration-150 animate-in fade-in-0 zoom-in-[0.98] sm:p-5"
+          className={cn(
+            'absolute -inset-x-px z-20 flex min-h-[calc(100%+2px)] flex-col rounded-xl border border-foreground-faint bg-surface-1 p-4 shadow-lg sm:p-5',
+            'duration-150 animate-in fade-in-0 motion-reduce:animate-none',
+            opensUp ? '-bottom-px' : '-top-px',
+          )}
         >
-          <CardBody number={number} title={title} hadithCount={hadithCount} clampTitle={false} />
+          <CardBody
+            number={number}
+            title={title}
+            hadithCount={hadithCount}
+            clampTitle={false}
+            className="flex-1"
+          />
         </div>
       )}
     </a>

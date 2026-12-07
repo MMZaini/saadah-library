@@ -6,7 +6,7 @@ import BookCard from '@/components/BookCard'
 import ContinueReading from '@/components/ContinueReading'
 import RandomHadithButton from '@/components/RandomHadithButton'
 import SearchInterface from '@/components/SearchInterface'
-import { useServerSearch } from '@/lib/use-server-search'
+import { isSearchableQuery, useServerSearch } from '@/lib/use-server-search'
 
 export default function Page() {
   // Book-scope pre-filter selected from the search filters (global search only).
@@ -47,7 +47,6 @@ export default function Page() {
         searchQuery={query}
         searchResults={results}
         isSearching={isSearching}
-        onSearch={() => {}}
         onClearSearch={clear}
         searchContext="all-books"
         searchError={error}
@@ -59,9 +58,10 @@ export default function Page() {
         truncated={truncated}
       />
 
-      {/* Book grid */}
-      {!query && !filtersOpen && (
-        <section className="mx-auto mt-8 max-w-[1800px] px-4 pb-12 sm:mt-12 sm:px-8 sm:pb-16 md:px-16 lg:px-20 xl:px-32">
+      {/* Book grid — same content box as the TopBar, so the logo, "Continue
+          reading" and the grid share a left edge. */}
+      {!isSearchableQuery(query) && !filtersOpen && (
+        <section className="mx-auto mt-8 max-w-6xl px-4 pb-12 sm:mt-12 sm:px-6 sm:pb-16">
           <ContinueReading />
 
           <div className="mb-6 flex items-end justify-between gap-3 sm:mb-8">
@@ -75,7 +75,7 @@ export default function Page() {
             <RandomHadithButton />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 gap-y-8 sm:grid-cols-2 sm:gap-8 sm:gap-y-12 md:gap-12 md:gap-y-16 lg:gap-16 xl:grid-cols-3 xl:gap-24">
+          <div className="grid grid-cols-1 gap-4 gap-y-8 sm:grid-cols-2 sm:gap-8 sm:gap-y-12 md:gap-12 md:gap-y-16 xl:grid-cols-3 xl:gap-x-14">
             {books.map((b) => (
               <BookCard key={b.id} book={b} />
             ))}

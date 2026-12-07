@@ -10,6 +10,9 @@ interface SteppedSliderProps {
   value: number
   onValueChange: (value: number) => void
   className?: string
+  'aria-label'?: string
+  /** Human-readable value for assistive tech, e.g. `${value}%`. */
+  valueText?: (value: number) => string
 }
 
 export function SteppedSlider({
@@ -19,6 +22,8 @@ export function SteppedSlider({
   value,
   onValueChange,
   className,
+  'aria-label': ariaLabel,
+  valueText = (v) => `${v}%`,
 }: SteppedSliderProps) {
   const trackRef = React.useRef<HTMLDivElement>(null)
   const draggingRef = React.useRef(false)
@@ -90,6 +95,8 @@ export function SteppedSlider({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
+      aria-valuetext={valueText(value)}
+      aria-label={ariaLabel}
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
@@ -100,6 +107,12 @@ export function SteppedSlider({
           e.preventDefault()
           const prev = Math.max(activeIndex - 1, 0)
           onValueChange(steps[prev])
+        } else if (e.key === 'Home') {
+          e.preventDefault()
+          onValueChange(steps[0])
+        } else if (e.key === 'End') {
+          e.preventDefault()
+          onValueChange(steps[stepCount])
         }
       }}
     >

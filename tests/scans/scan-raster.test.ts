@@ -26,7 +26,9 @@ beforeAll(async () => {
   // deployment's own static asset); serve public/ from a local ephemeral port.
   server = createServer(async (req, res) => {
     try {
-      const body = await readFile(join(repoRoot, 'public', req.url ?? ''))
+      // Ignore the query string, so `?copy=n` gives distinct URLs for one file.
+      const { pathname } = new URL(req.url ?? '/', 'http://localhost')
+      const body = await readFile(join(repoRoot, 'public', pathname))
       res.writeHead(200, { 'Content-Type': 'application/pdf' })
       res.end(body)
     } catch {
@@ -56,6 +58,20 @@ describe('scan page rasterizer', () => {
     // of Arabic text is far larger. This is the "white page" regression guard.
     expect(webp.length).toBeGreaterThan(5_000)
   }, 120_000)
+
+  it('never evicts a document another request is still rendering', async () => {
+    // More distinct PDFs at once than the document cache holds: evicting one of
+    // them mid-render used to destroy its transport ("Transport destroyed").
+    const results = await Promise.all(
+      [1, 2, 3, 4].map((copy) =>
+        rasterizePageToWebp({ pdfUrl: `${origin}${SCAN_PDF}?copy=${copy}`, page: 5, width: 280 }),
+      ),
+    )
+    for (const webp of results) {
+      expect(webp.subarray(8, 12).toString('ascii')).toBe('WEBP')
+      expect(webp.length).toBeGreaterThan(1_000)
+    }
+  }, 180_000)
 
   it('rejects out-of-range page numbers instead of clamping them', async () => {
     await expect(

@@ -13,6 +13,7 @@ import { SteppedSlider } from '@/components/ui/stepped-slider'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
 import { RotateCcw, ChevronDown } from 'lucide-react'
+import type { EnglishFontFamily } from '@/lib/settings-bootstrap'
 
 export default function SettingsSidebar() {
   const {
@@ -123,6 +124,7 @@ export default function SettingsSidebar() {
                 max={150}
                 step={5}
                 value={settings.arabicFontSize}
+                aria-label="Arabic font size"
                 onValueChange={(v) => updateSettings({ arabicFontSize: v })}
               />
             </div>
@@ -152,6 +154,7 @@ export default function SettingsSidebar() {
                 max={150}
                 step={5}
                 value={settings.englishFontSize}
+                aria-label="English font size"
                 onValueChange={(v) => updateSettings({ englishFontSize: v })}
               />
             </div>
@@ -159,15 +162,18 @@ export default function SettingsSidebar() {
             {/* English Font Family */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm text-foreground-muted">English Font</span>
+                <label htmlFor="english-font-family" className="text-sm text-foreground-muted">
+                  English Font
+                </label>
               </div>
               <div className="relative">
                 <select
+                  id="english-font-family"
                   className="w-full appearance-none rounded-md border border-border bg-background px-3 py-2 pr-8 text-sm text-foreground focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
                   value={settings.englishFontFamily}
                   onChange={(e) =>
                     updateSettings({
-                      englishFontFamily: e.target.value as 'inter' | 'merriweather',
+                      englishFontFamily: e.target.value as EnglishFontFamily,
                     })
                   }
                 >

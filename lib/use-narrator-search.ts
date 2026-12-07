@@ -1,16 +1,19 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useRouter } from 'next/navigation'
 import { debounce } from '@/lib/performance'
 import { useSearch } from '@/lib/search-context'
+import { MIN_NARRATOR_QUERY_LENGTH } from '@/lib/data/rijal-types'
 import type {
   NarratorEntry,
   NarratorSearchResponse,
   NarratorSearchResult,
 } from '@/lib/data/rijal-types'
+import { withBasePath } from '@/lib/assets'
 
 /** Shorter queries match most of the index, so they aren't sent at all. */
-export const MIN_NARRATOR_QUERY_LENGTH = 2
+export { MIN_NARRATOR_QUERY_LENGTH }
 
 /** Matches Tailwind `lg`: the width where results and entry sit side by side. */
 const SPLIT_VIEW_MEDIA = '(min-width: 1024px)'
@@ -35,6 +38,8 @@ interface UseNarratorSearchResult {
   metadata: NarratorSearchResponse['metadata'] | null
   /** Search request failure (shown with the results). */
   error: string | null
+  /** Run the current query again after a failed search. */
+  retry: () => void
   /** Entry request failure (shown in the entry pane). */
   detailError: string | null
   /** The query has text but is too short to search. */
@@ -66,6 +71,108 @@ const searchCacheKey = (trimmed: string) => `${NARRATOR_SEARCH_RANKING_VERSION}:
 // an entry page) shows what the reader left, even without ?q= in the URL.
 let lastQuery = ''
 let lastSelectedId: string | null = null
+// The header counts (entries, volumes), kept so remounting the page doesn't pop
+// them in again.
+let cachedMetadata: NarratorSearchResponse['metadata'] | null = null
+
+// "Back to search" support. Clicking a result stores a short-lived marker; the
+// entry page claims it into its own history entry's state, so Back-to-search
+// can step back in history (restoring the search and its scroll) only when this
+// very entry was opened from the search, never after e.g. entry -> PDF -> entry.
+const ORIGIN_MARKER_KEY = 'narrators:openedFromSearch'
+const ORIGIN_STATE_KEY = 'narratorsFromSearch'
+const ORIGIN_MARKER_TTL_MS = 30_000
+const LAST_QUERY_STORAGE_KEY = 'narrators:lastQuery'
+
+function readSession(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeSession(key: string, value: string | null) {
+  try {
+    if (value === null) window.sessionStorage.removeItem(key)
+    else window.sessionStorage.setItem(key, value)
+  } catch {
+    // sessionStorage can be unavailable (private mode, quota); the link still works.
+  }
+}
+
+/** Call when a result click is about to navigate to that entry's own page. */
+export function markNarratorOpenedFromSearch(id: string) {
+  if (typeof window === 'undefined') return
+  writeSession(ORIGIN_MARKER_KEY, JSON.stringify({ id, at: Date.now() }))
+}
+
+/** Entry page: turn a fresh marker for `id` into a flag on this history entry. */
+export function claimNarratorSearchOrigin(id: string) {
+  if (typeof window === 'undefined') return
+  const raw = readSession(ORIGIN_MARKER_KEY)
+  if (!raw) return
+  writeSession(ORIGIN_MARKER_KEY, null)
+  try {
+    const marker = JSON.parse(raw) as { id?: string; at?: number }
+    if (marker.id !== id || typeof marker.at !== 'number') return
+    if (Date.now() - marker.at > ORIGIN_MARKER_TTL_MS) return
+    window.history.replaceState({ ...window.history.state, [ORIGIN_STATE_KEY]: true }, '')
+  } catch {
+    // Malformed marker: treat as a direct visit.
+  }
+}
+
+function cameFromNarratorSearch(): boolean {
+  return typeof window !== 'undefined' && window.history.state?.[ORIGIN_STATE_KEY] === true
+}
+
+function rememberQuery(query: string) {
+  lastQuery = query
+  writeSession(LAST_QUERY_STORAGE_KEY, query)
+}
+
+/** /narrators, keeping the last search when one is known (this tab). */
+export function getNarratorSearchHref(): string {
+  const query =
+    typeof window === 'undefined' ? '' : (readSession(LAST_QUERY_STORAGE_KEY) ?? lastQuery)
+  return query.length >= MIN_NARRATOR_QUERY_LENGTH
+    ? `/narrators?q=${encodeURIComponent(query)}`
+    : '/narrators'
+}
+
+/**
+ * Props for a "Back to search" link on entry pages. When the entry was opened
+ * from the search in this tab, a plain click goes back in history; otherwise
+ * the link points at /narrators with the last known query.
+ */
+export function useNarratorSearchBackLink() {
+  const router = useRouter()
+  const [href, setHref] = useState('/narrators')
+  useEffect(() => {
+    setHref(getNarratorSearchHref())
+  }, [])
+  const onClick = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return
+      }
+      if (cameFromNarratorSearch()) {
+        event.preventDefault()
+        router.back()
+      }
+    },
+    [router],
+  )
+  return { href, onClick }
+}
 
 function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number): void {
   cache.set(key, value)
@@ -109,7 +216,9 @@ export function useNarratorSearch(): UseNarratorSearchResult {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selected, setSelected] = useState<NarratorEntry | null>(null)
   const [total, setTotal] = useState(0)
-  const [metadata, setMetadata] = useState<NarratorSearchResponse['metadata'] | null>(null)
+  const [metadata, setMetadata] = useState<NarratorSearchResponse['metadata'] | null>(
+    cachedMetadata,
+  )
   const [error, setError] = useState<string | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [isLoadingDetail, setIsLoadingDetail] = useState(false)
@@ -121,8 +230,13 @@ export function useNarratorSearch(): UseNarratorSearchResult {
   const [initialized, setInitialized] = useState(false)
   const requestSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
-  // Entry to open with the next results (from ?id= or the last session state).
-  const preferredIdRef = useRef<string | null>(null)
+  // Entry to open with the results of `query` (from ?id= or the last session
+  // state). Tied to that query so it can't attach to another query's results.
+  const preferredRef = useRef<{ query: string; id: string } | null>(null)
+  // The entry currently open (mirrors selectedId, readable inside callbacks).
+  const selectedIdRef = useRef<string | null>(null)
+  // Bumped by retry() to re-run the current query after a failure.
+  const [retryNonce, setRetryNonce] = useState(0)
 
   useEffect(() => {
     configurePlaceholder('Search narrators…')
@@ -134,18 +248,30 @@ export function useNarratorSearch(): UseNarratorSearchResult {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const urlQuery = params.get('q')
-    preferredIdRef.current = params.get('id') ?? (urlQuery === null ? lastSelectedId : null)
-    setQuery(urlQuery ?? lastQuery)
+    const restoredQuery = urlQuery ?? lastQuery
+    const preferredId = params.get('id') ?? (urlQuery === null ? lastSelectedId : null)
+    preferredRef.current = preferredId ? { query: restoredQuery.trim(), id: preferredId } : null
+    setQuery(restoredQuery)
     setInitialized(true)
   }, [setQuery])
 
+  // Header counts. A restored search brings the same metadata with its results,
+  // so a separate request is only needed when nothing will be searched.
   useEffect(() => {
+    if (cachedMetadata) return
+    const params = new URLSearchParams(window.location.search)
+    const restoredQuery = (params.get('q') ?? lastQuery).trim()
+    if (restoredQuery.length >= MIN_NARRATOR_QUERY_LENGTH) return
+
     let cancelled = false
     async function loadMetadata() {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/narrators/search`)
+        const res = await fetch(withBasePath('/api/narrators/search'))
         const data = (await res.json()) as NarratorSearchResponse
-        if (!cancelled && data.metadata) setMetadata(data.metadata)
+        if (data.metadata) {
+          cachedMetadata = data.metadata
+          if (!cancelled) setMetadata(data.metadata)
+        }
       } catch {
         // Search still works without the metadata count in the header.
       }
@@ -158,6 +284,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
 
   const resetSelection = useCallback(() => {
     detailSeqRef.current += 1
+    selectedIdRef.current = null
     setSelected(null)
     setSelectedId(null)
     setDetailError(null)
@@ -166,6 +293,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
 
   const fetchDetail = useCallback(async (id: string) => {
     const requestSeq = ++detailSeqRef.current
+    selectedIdRef.current = id
     setSelectedId(id)
     setDetailError(null)
     lastSelectedId = id
@@ -180,9 +308,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
 
     setIsLoadingDetail(true)
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/narrators/${encodeURIComponent(id)}`,
-      )
+      const res = await fetch(withBasePath(`/api/narrators/${encodeURIComponent(id)}`))
       const data = await res.json()
       if (!res.ok || data.error) throw new Error(data.error || 'Narrator lookup failed')
       if (requestSeq !== detailSeqRef.current) return
@@ -202,16 +328,34 @@ export function useNarratorSearch(): UseNarratorSearchResult {
       setResultsQuery(trimmed)
       setResults(payload.results)
       setTotal(payload.total)
-      setMetadata(payload.metadata)
+      if (payload.metadata) {
+        cachedMetadata = payload.metadata
+        setMetadata(payload.metadata)
+      }
       setError(null)
-      lastQuery = trimmed
+      rememberQuery(trimmed)
       updateUrl({ q: trimmed })
 
       // The entry pane only exists in the split view; on phones a result is
       // opened as its own page, so nothing is fetched until the reader picks one.
-      const preferredId = preferredIdRef.current
-      preferredIdRef.current = null
-      const nextId = isSplitNarratorView() ? (preferredId ?? payload.results[0]?.id ?? null) : null
+      const preferred = preferredRef.current
+      preferredRef.current = null
+      const preferredId = preferred && preferred.query === trimmed ? preferred.id : null
+      if (!isSplitNarratorView()) {
+        resetSelection()
+        lastSelectedId = null
+        updateUrl({ id: null })
+        return
+      }
+
+      // Keep the entry the reader has open while they refine the query, as long
+      // as it is still among the results; only otherwise open the first result.
+      const current = selectedIdRef.current
+      const keepCurrent =
+        !preferredId && current !== null && payload.results.some((result) => result.id === current)
+      if (keepCurrent) return
+
+      const nextId = preferredId ?? payload.results[0]?.id ?? null
       if (nextId) {
         void fetchDetail(nextId)
       } else {
@@ -233,9 +377,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
             limit: '50',
             ranking: NARRATOR_SEARCH_RANKING_VERSION,
           })
-          const res = await fetch(
-            `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/narrators/search?${params.toString()}`,
-          )
+          const res = await fetch(withBasePath(`/api/narrators/search?${params.toString()}`))
           const data = (await res.json()) as NarratorSearchResponse & { error?: string }
           if (!res.ok || data.error) throw new Error(data.error || 'Narrator search failed')
           if (requestSeq !== requestSeqRef.current) return
@@ -286,7 +428,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
       setError(null)
       setIsSearching(false)
       resetSelection()
-      lastQuery = trimmedQuery
+      rememberQuery(trimmedQuery)
       lastSelectedId = null
       updateUrl({ q: null, id: null })
       return
@@ -302,9 +444,21 @@ export function useNarratorSearch(): UseNarratorSearchResult {
       return
     }
 
+    setError(null)
     setIsSearching(true)
     runSearch(trimmedQuery)
-  }, [initialized, trimmedQuery, runSearch, applyResults, resetSelection, setIsSearching])
+    // retryNonce is only a trigger: bumping it re-runs a failed search.
+  }, [
+    initialized,
+    trimmedQuery,
+    retryNonce,
+    runSearch,
+    applyResults,
+    resetSelection,
+    setIsSearching,
+  ])
+
+  const retry = useCallback(() => setRetryNonce((nonce) => nonce + 1), [])
 
   const clear = useCallback(() => {
     // The query effect resets results, selection and the URL.
@@ -321,6 +475,7 @@ export function useNarratorSearch(): UseNarratorSearchResult {
     total,
     metadata,
     error,
+    retry,
     detailError,
     tooShort,
     isSearching: isSearching || isPending,

@@ -1,56 +1,103 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { alKafiApi, thaqalaynApi } from '@/lib/api'
-import { fetchBookStructure, fetchMultiVolumeStructure } from '@/lib/book-structure'
+import { thaqalaynApi } from '@/lib/api'
+import {
+  countChapters,
+  isGenericCategory,
+  loadBrowseStructure,
+  type BrowseChapter,
+  type BrowseStructure,
+} from '@/lib/browse-structure'
 import { useNavigation } from '@/lib/navigation-context'
+import { useIncrementalList } from '@/lib/use-incremental-list'
+import { readExpandedCategories, saveExpandedCategories } from '@/lib/use-book-browse-state'
 import { withBasePath } from '@/lib/assets'
 import { cn, pluralize } from '@/lib/utils'
 import ChapterCard from '@/components/ChapterCard'
-import { makeVolumeOptions, getVolumeLabelForValue, SelectedVolume } from '@/lib/volume-utils'
-
-interface ChapterSummary {
-  chapter: string
-  chapterInCategoryId: number
-  hadithCount: number
-  bookId?: string
-  volume?: number
-}
-
-interface CategorySummary {
-  category: string
-  categoryId: string
-  chapters: Record<string, ChapterSummary>
-  totalHadiths: number
-}
-
-interface VolumeSummary {
-  [categoryKey: string]: CategorySummary
-}
+import { Button } from '@/components/ui/button'
+import {
+  makeVolumeOptions,
+  getVolumeLabelForValue,
+  parseVolumeValue,
+  type SelectedVolume,
+} from '@/lib/volume-utils'
 
 interface VolumeStructureProps {
   bookId: string
   bookName: string
-  volumes: (string | number)[]
+  /**
+   * Volume ids, or — for Al-Kāfi (`bookId` containing "Al-Kafi") — volume
+   * numbers. Must be referentially stable: it's an effect dependency.
+   */
+  volumes: readonly (string | number)[]
   baseRoute?: string // e.g., '/al-kafi' or '/uyun-akhbar-al-rida'
   className?: string
   selectedVolume?: SelectedVolume
   onSelectedVolumeChange?: (volume: SelectedVolume) => void
+  /** Storage key (see use-book-browse-state) to remember open categories under. */
+  persistKey?: string
+  /**
+   * The page will restore a saved scroll position after `onReady`: render the
+   * restored grids in full (not incrementally) so that position exists.
+   */
+  restoringScroll?: boolean
+  /** Called once, after the first structure (or error) has rendered. */
+  onReady?: () => void
 }
 
-const GENERIC_CATEGORY_NAMES = new Set(['content', 'uncategorized', 'no category'])
+type ChapterEntry = [chapterKey: string, chapter: BrowseChapter]
 
-function normalizeCategoryName(value: string) {
-  return value.toLowerCase().trim().replace(/\s+/g, ' ')
-}
+// Big categories (Al-Kāfi vol. 8 has 596 chapters in one) render in batches.
+const CHAPTER_BATCH = 60
 
-function isGenericCategory(categoryKey: string, category: CategorySummary) {
+const sameVolume = (a: SelectedVolume, b: SelectedVolume) => String(a) === String(b)
+
+function ChapterGrid({
+  entries,
+  renderAll,
+  renderCard,
+}: {
+  entries: ChapterEntry[]
+  renderAll: boolean
+  renderCard: (entry: ChapterEntry) => ReactNode
+}) {
+  // Decided once per grid: only grids on screen while a scroll position is
+  // being restored render in full.
+  const [eager] = useState(renderAll)
+  const { visibleItems, hasMore, remainingCount, sentinelRef, showAll } = useIncrementalList(
+    entries,
+    CHAPTER_BATCH,
+  )
+  const items = eager ? entries : visibleItems
+
   return (
-    GENERIC_CATEGORY_NAMES.has(normalizeCategoryName(categoryKey)) ||
-    GENERIC_CATEGORY_NAMES.has(normalizeCategoryName(category.category))
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
+        {items.map(renderCard)}
+      </div>
+      {!eager && hasMore && (
+        <div ref={sentinelRef} className="flex justify-center pt-6">
+          <Button variant="outline" size="sm" onClick={showAll}>
+            Show all ({remainingCount} more)
+          </Button>
+        </div>
+      )}
+    </>
   )
 }
+
+const BookIcon = ({ className }: { className?: string }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={2}
+      d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
+    />
+  </svg>
+)
 
 export default function VolumeStructure({
   bookId,
@@ -60,6 +107,9 @@ export default function VolumeStructure({
   className,
   selectedVolume: selectedVolumeProp,
   onSelectedVolumeChange,
+  persistKey,
+  restoringScroll = false,
+  onReady,
 }: VolumeStructureProps) {
   const router = useRouter()
   const navigation = useNavigation()
@@ -69,13 +119,34 @@ export default function VolumeStructure({
     return volumes[0]
   })
   const selectedVolume = selectedVolumeProp ?? internalSelectedVolume
-  const [volumeSummary, setVolumeSummary] = useState<VolumeSummary>({})
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
+  const [volumeSummary, setVolumeSummary] = useState<BrowseStructure>({})
+  const [expandedCategories, setExpandedCategoriesState] = useState<Set<string>>(new Set())
+  // Mirror, so two toggles before a re-render don't compute from a stale set.
+  const expandedRef = useRef(expandedCategories)
+  const setExpandedCategories = useCallback((next: Set<string>) => {
+    expandedRef.current = next
+    setExpandedCategoriesState(next)
+  }, [])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Open categories saved for this book, applied once the first load lands.
+  // `undefined` = not read yet (so a re-run of the effect can tell a real
+  // selection change from React's development double-invoke).
+  const pendingExpandedRef = useRef<{ volume: SelectedVolume; keys: string[] } | null | undefined>(
+    undefined,
+  )
+  const readyRef = useRef(false)
 
+  const isAlKafi = bookId.includes('Al-Kafi')
   const volumeOptions = makeVolumeOptions(volumes)
   const categoryEntries = useMemo(() => Object.entries(volumeSummary), [volumeSummary])
+  // Stable per-category arrays: the incremental list resets when its items'
+  // identity changes.
+  const chapterEntries = useMemo(
+    () =>
+      new Map(categoryEntries.map(([key, category]) => [key, Object.entries(category.chapters)])),
+    [categoryEntries],
+  )
   const singleGenericCategoryEntry =
     categoryEntries.length === 1 && isGenericCategory(categoryEntries[0][0], categoryEntries[0][1])
       ? categoryEntries[0]
@@ -87,255 +158,123 @@ export default function VolumeStructure({
     [categoryEntries],
   )
   const totalChapterCount = useMemo(
-    () =>
-      categoryEntries.reduce(
-        (total, [, category]) => total + Object.keys(category.chapters).length,
-        0,
-      ),
+    () => categoryEntries.reduce((total, [, category]) => total + countChapters(category), 0),
     [categoryEntries],
   )
 
   // Load volume summary (categories and chapter counts)
   useEffect(() => {
+    // Al-Kāfi's volumes are numbers; every other book lists runtime volume ids.
+    const volumeIdFor = (volume: string | number) =>
+      typeof volume === 'number' || /^\d+$/.test(volume)
+        ? `Al-Kafi-Volume-${volume}-Kulayni`
+        : volume
+    const targetBookIds =
+      selectedVolume === 'all' ? volumes.map(volumeIdFor) : [volumeIdFor(selectedVolume)]
+
+    if (pendingExpandedRef.current === undefined) {
+      const keys = persistKey ? readExpandedCategories(persistKey, selectedVolume) : null
+      pendingExpandedRef.current = keys ? { volume: selectedVolume, keys } : null
+    } else {
+      // The selection really changed: the open categories belonged to the old one.
+      setExpandedCategories(new Set())
+    }
+
     // Ignore a response that arrives after the selection has changed again.
     let cancelled = false
-    const loadVolumeSummary = async () => {
-      setLoading(true)
-      setError(null)
-      setExpandedCategories(new Set())
+    setLoading(true)
+    setError(null)
 
-      try {
-        // Determine which book IDs to fetch structure for
-        let targetBookIds: string[]
-        if (selectedVolume === 'all') {
-          if (bookId.includes('Al-Kafi')) {
-            targetBookIds = volumes.map((vol) => `Al-Kafi-Volume-${vol}-Kulayni`)
-          } else {
-            targetBookIds = (volumes || []).map(String)
-          }
-        } else {
-          if (bookId.includes('Al-Kafi')) {
-            targetBookIds = [`Al-Kafi-Volume-${selectedVolume}-Kulayni`]
-          } else {
-            targetBookIds = [String(selectedVolume)]
-          }
-        }
-
-        // Try the lightweight structure API first
-        let summary: VolumeSummary | null = null
-        if (targetBookIds.length === 1) {
-          summary = (await fetchBookStructure(targetBookIds[0])) as VolumeSummary | null
-        } else {
-          summary = (await fetchMultiVolumeStructure(targetBookIds)) as VolumeSummary | null
-        }
-
-        // Fallback: download full hadiths and build summary client-side
-        if (!summary || Object.keys(summary).length === 0) {
-          let hadiths
-          if (selectedVolume === 'all') {
-            if (bookId.includes('Al-Kafi')) {
-              const allVolumeHadiths = await Promise.all(
-                volumes.map((vol) => alKafiApi.getVolumeHadiths(Number(vol))),
-              )
-              hadiths = allVolumeHadiths.flat()
-            } else {
-              const allVolumeHadiths = await Promise.all(
-                (volumes || []).map((vol) => thaqalaynApi.getBookHadiths(String(vol))),
-              )
-              hadiths = allVolumeHadiths.flat()
-            }
-          } else {
-            if (bookId.includes('Al-Kafi')) {
-              hadiths = await alKafiApi.getVolumeHadiths(Number(selectedVolume))
-            } else {
-              hadiths = await thaqalaynApi.getBookHadiths(String(selectedVolume))
-            }
-          }
-
-          if (cancelled) return
-          if (!hadiths || hadiths.length === 0) {
-            setError('No hadiths found for this selection')
-            return
-          }
-
-          summary = {}
-          hadiths.forEach((hadith) => {
-            const categoryKey = hadith.category || 'Uncategorized'
-            const chapterKey = hadith.chapter || 'No Chapter'
-            if (!summary![categoryKey]) {
-              summary![categoryKey] = {
-                category: categoryKey,
-                categoryId: hadith.categoryId || '',
-                chapters: {},
-                totalHadiths: 0,
-              }
-            }
-            if (!summary![categoryKey].chapters[chapterKey]) {
-              summary![categoryKey].chapters[chapterKey] = {
-                chapter: chapterKey,
-                chapterInCategoryId: hadith.chapterInCategoryId || 0,
-                hadithCount: 0,
-              }
-            }
-            summary![categoryKey].chapters[chapterKey].hadithCount++
-            summary![categoryKey].totalHadiths++
-          })
-
-          // Sort chapters within each category
-          Object.values(summary).forEach((category) => {
-            const sortedChapters: Record<string, ChapterSummary> = {}
-            Object.entries(category.chapters)
-              .sort(([, a], [, b]) => a.chapterInCategoryId - b.chapterInCategoryId)
-              .forEach(([k, v]) => {
-                sortedChapters[k] = v
-              })
-            category.chapters = sortedChapters
-          })
-        }
-
-        // Sort categories to ensure Introduction comes before Content
-        const sortedSummary: VolumeSummary = {}
-        const categoryEntries = Object.entries(summary)
-
-        const sortCategories = (
-          [keyA]: [string, CategorySummary],
-          [keyB]: [string, CategorySummary],
-        ) => {
-          const normalizeKey = (key: string) => key.toLowerCase().trim()
-          const normalizedA = normalizeKey(keyA)
-          const normalizedB = normalizeKey(keyB)
-          if (normalizedA.includes('introduction') && !normalizedB.includes('introduction'))
-            return -1
-          if (!normalizedA.includes('introduction') && normalizedB.includes('introduction'))
-            return 1
-          if (
-            normalizedA.includes('content') &&
-            !normalizedB.includes('content') &&
-            !normalizedB.includes('introduction')
-          )
-            return -1
-          if (
-            !normalizedA.includes('content') &&
-            normalizedB.includes('content') &&
-            !normalizedA.includes('introduction')
-          )
-            return 1
-          return normalizedA.localeCompare(normalizedB)
-        }
-
-        categoryEntries.sort(sortCategories).forEach(([key, value]) => {
-          sortedSummary[key] = value
-        })
-
+    loadBrowseStructure(targetBookIds)
+      .then((structure) => {
         if (cancelled) return
-        setVolumeSummary(sortedSummary)
-      } catch (err) {
+        const pending = pendingExpandedRef.current
+        pendingExpandedRef.current = null
+        const restored =
+          pending && sameVolume(pending.volume, selectedVolume)
+            ? pending.keys.filter((key) => Object.prototype.hasOwnProperty.call(structure, key))
+            : []
+        setVolumeSummary(structure)
+        setExpandedCategories(new Set(restored))
+        if (persistKey) saveExpandedCategories(persistKey, selectedVolume, restored)
+      })
+      .catch((err) => {
         if (cancelled) return
         console.warn('Failed to load volume structure:', err)
         setError('Failed to load structure for selected volume(s)')
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false)
-      }
-    }
+      })
 
-    loadVolumeSummary()
     return () => {
       cancelled = true
     }
-  }, [selectedVolume, bookId, volumes])
+  }, [selectedVolume, bookId, volumes, persistKey, setExpandedCategories])
+
+  useEffect(() => {
+    if (loading || readyRef.current) return
+    readyRef.current = true
+    onReady?.()
+  }, [loading, onReady])
 
   const toggleCategory = (categoryKey: string) => {
-    const newExpanded = new Set(expandedCategories)
-    if (newExpanded.has(categoryKey)) {
-      newExpanded.delete(categoryKey)
-    } else {
-      newExpanded.add(categoryKey)
-    }
-    setExpandedCategories(newExpanded)
+    const next = new Set(expandedRef.current)
+    if (next.has(categoryKey)) next.delete(categoryKey)
+    else next.add(categoryKey)
+    setExpandedCategories(next)
+    if (persistKey) saveExpandedCategories(persistKey, selectedVolume, [...next])
   }
 
-  const buildChapterHref = (
-    categoryId: string,
-    chapterInCategoryId: number,
-    sourceBookId?: string,
-    sourceVolume?: number,
-  ): string => {
+  // URL segment of the volume a chapter belongs to.
+  const volumeSegmentFor = (chapter: BrowseChapter): string | number => {
+    if (chapter.volume) return chapter.volume
+    const volume = selectedVolume === 'all' ? volumes[0] : selectedVolume
+    if (typeof volume === 'number') return volume
+    const volumeId = chapter.bookId ?? String(volume ?? '1')
+    const match = volumeId.match(/-Volume-(\d+)-/)
+    return match ? Number(match[1]) : volumeId
+  }
+
+  const buildChapterHref = (chapter: BrowseChapter): string => {
     if (!baseRoute) return ''
-
-    // Resolve the chapter's source volume for the URL based on book type.
-    let volumeForUrl: string | number
-    if (sourceVolume) {
-      volumeForUrl = sourceVolume
-    } else if (selectedVolume === 'all') {
-      const sourceId = sourceBookId || (volumes && volumes.length ? String(volumes[0]) : '1')
-      const m = sourceId.match(/-Volume-(\d+)-/)
-      volumeForUrl = m ? Number(m[1]) : sourceId
-    } else {
-      const asStr = String(selectedVolume)
-      const m = asStr.match(/-Volume-(\d+)-/)
-      if (m) volumeForUrl = Number(m[1])
-      else if (!isNaN(Number(asStr))) volumeForUrl = Number(asStr)
-      else volumeForUrl = selectedVolume
+    const chapterPath = `chapter/${chapter.categoryId}/${chapter.chapterInCategoryId}`
+    if (isAlKafi || volumes.length > 1) {
+      return `${baseRoute}/volume/${volumeSegmentFor(chapter)}/${chapterPath}`
     }
-
-    if (bookId.includes('Al_Kafi') || bookId.includes('Al-Kafi') || volumes.length > 1) {
-      return `${baseRoute}/volume/${volumeForUrl}/chapter/${categoryId}/${chapterInCategoryId}`
-    }
-    return `${baseRoute}/chapter/${categoryId}/${chapterInCategoryId}`
+    return `${baseRoute}/${chapterPath}`
   }
 
-  // Resolve the runtime volume id a chapter card should warm on hover intent.
-  // Mirrors buildChapterHref's volume resolution but yields the dataset bookId
-  // (the artifact the chapter page fetches), not a URL segment. Best-effort:
-  // returns null when the volume can't be determined, in which case we skip
-  // prefetching entirely.
-  const getChapterVolumeBookId = (chapter: ChapterSummary): string | null => {
-    if (chapter.bookId) return chapter.bookId
-    if (selectedVolume === 'all') return null
-    const selected = String(selectedVolume)
-    if (bookId.includes('Al-Kafi')) {
-      const volumeNumber = Number(selected)
-      return Number.isFinite(volumeNumber) ? `Al-Kafi-Volume-${volumeNumber}-Kulayni` : null
+  // The runtime volume a chapter page will fetch: warmed when a card is
+  // pressed. Best-effort — skipped when the volume can't be determined.
+  const prefetchChapterVolume = (chapter: BrowseChapter) => {
+    if (chapter.bookId) {
+      thaqalaynApi.prefetchVolume(chapter.bookId)
+      return
     }
-    // Generic multi/single-volume books: selectedVolume already is the runtime id.
-    return selected
+    if (selectedVolume === 'all') return
+    thaqalaynApi.prefetchVolume(
+      typeof selectedVolume === 'number'
+        ? `Al-Kafi-Volume-${selectedVolume}-Kulayni`
+        : String(selectedVolume),
+    )
   }
 
-  const prefetchChapterVolume = (chapter: ChapterSummary) => {
-    const volumeBookId = getChapterVolumeBookId(chapter)
-    if (volumeBookId) thaqalaynApi.prefetchVolume(volumeBookId)
-  }
-
-  const handleChapterClick = (
-    categoryId: string,
-    chapterInCategoryId: number,
-    sourceBookId?: string,
-    sourceVolume?: number,
-  ) => {
+  const handleChapterClick = (chapter: BrowseChapter) => {
     // Save current scroll position before navigation
     navigation.saveScrollPosition(window.scrollY)
-    const href = buildChapterHref(categoryId, chapterInCategoryId, sourceBookId, sourceVolume)
+    const href = buildChapterHref(chapter)
     if (href) router.push(withBasePath(href))
   }
 
-  const handleVolumeSelect = (rawValue: string | number) => {
-    const raw = String(rawValue)
-    const value = raw === 'all' ? 'all' : isNaN(Number(raw)) ? raw : Number(raw)
+  const handleVolumeSelect = (raw: string) => {
+    const value = parseVolumeValue(raw)
     if (selectedVolumeProp === undefined) setInternalSelectedVolume(value)
     onSelectedVolumeChange?.(value)
   }
 
-  const renderChapterCard = (
-    category: CategorySummary,
-    chapterKey: string,
-    chapter: ChapterSummary,
-  ) => {
-    const chapterHref = buildChapterHref(
-      category.categoryId,
-      chapter.chapterInCategoryId,
-      chapter.bookId,
-      chapter.volume,
-    )
+  const renderChapterCard = ([chapterKey, chapter]: ChapterEntry) => {
+    const chapterHref = buildChapterHref(chapter)
     return (
       <ChapterCard
         key={chapterKey}
@@ -343,26 +282,15 @@ export default function VolumeStructure({
         number={chapter.chapterInCategoryId}
         title={chapter.chapter}
         hadithCount={chapter.hadithCount}
-        onNavigate={() =>
-          handleChapterClick(
-            category.categoryId,
-            chapter.chapterInCategoryId,
-            chapter.bookId,
-            chapter.volume,
-          )
-        }
+        onNavigate={() => handleChapterClick(chapter)}
         onPrefetch={() => prefetchChapterVolume(chapter)}
       />
     )
   }
 
-  const renderChapterGrid = (category: CategorySummary) => (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
-      {Object.entries(category.chapters).map(([chapterKey, chapter]) =>
-        renderChapterCard(category, chapterKey, chapter),
-      )}
-    </div>
-  )
+  const isMultiVolume = volumes.length > 1
+  const selectionLabel =
+    selectedVolume === 'all' ? 'All Volumes' : getVolumeLabelForValue(volumes, selectedVolume)
 
   return (
     <div className={cn('space-y-6', className)}>
@@ -370,51 +298,41 @@ export default function VolumeStructure({
       <div className="rounded-xl border border-border bg-surface-1 p-6">
         <div className="mb-4 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-2">
-              <svg
-                className="h-5 w-5 text-foreground-muted"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                />
-              </svg>
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-2">
+              <BookIcon className="h-5 w-5 text-foreground-muted" />
             </div>
             <div>
-              <h3 className="text-primary mb-1 text-lg font-bold">
-                {showDirectChapterGrid ? `${bookName} Chapters` : `${bookName} Volume Explorer`}
+              <h3 className="mb-1 text-lg font-bold text-foreground">
+                {isMultiVolume ? `${bookName} Volume Explorer` : `${bookName} Chapters`}
               </h3>
-              <p className="text-secondary text-sm">
-                {showDirectChapterGrid
-                  ? 'This section has no separate book headings, so chapters are shown directly.'
-                  : `${bookName} consists of ${volumes.length} volume${volumes.length === 1 ? '' : 's'}. Browse volumes individually or view the complete collection structure`}
+              <p className="text-sm text-foreground-muted">
+                {isMultiVolume
+                  ? `${bookName} consists of ${volumes.length} volumes. Browse volumes individually or view the complete collection structure.`
+                  : showDirectChapterGrid
+                    ? 'This section has no separate book headings, so chapters are shown directly.'
+                    : `Browse the categories of ${bookName} and their chapters.`}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-4">
-            {volumes.length > 1 ? (
+            {isMultiVolume ? (
               <div className="relative">
                 <select
-                  value={selectedVolume}
+                  aria-label="Volume"
+                  aria-busy={loading}
+                  value={String(selectedVolume)}
                   onChange={(e) => handleVolumeSelect(e.target.value)}
-                  disabled={loading}
                   className={cn(
-                    'border-theme bg-card appearance-none border',
-                    'text-primary rounded-xl px-4 py-3 pr-12 text-lg font-semibold',
+                    'appearance-none border border-border bg-surface-1',
+                    'rounded-xl px-4 py-3 pr-12 text-lg font-semibold text-foreground',
                     'hover:shadow-medium shadow-soft transition-all duration-200',
-                    'focus:border-zinc-600 focus:outline-none focus:ring-2 focus:ring-zinc-600/20',
-                    'min-w-[200px] max-w-[300px] cursor-pointer hover:border-zinc-600/50',
-                    loading && 'cursor-not-allowed opacity-50',
+                    'focus:border-foreground-faint focus:outline-none focus:ring-2 focus:ring-foreground-faint/20',
+                    'min-w-[200px] max-w-[300px] cursor-pointer hover:border-foreground-faint/50',
                   )}
                 >
                   {volumeOptions.map((option) => (
-                    <option key={String(option.value)} value={option.value}>
+                    <option key={String(option.value)} value={String(option.value)}>
                       {option.label}
                     </option>
                   ))}
@@ -423,10 +341,11 @@ export default function VolumeStructure({
                 {/* Custom dropdown arrow */}
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
                   <svg
-                    className="text-secondary h-5 w-5"
+                    className="h-5 w-5 text-foreground-muted"
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
+                    aria-hidden
                   >
                     <path
                       strokeLinecap="round"
@@ -438,7 +357,7 @@ export default function VolumeStructure({
                 </div>
               </div>
             ) : (
-              <div className="text-sm font-semibold">
+              <div className="text-sm font-semibold text-foreground">
                 {getVolumeLabelForValue(volumes, volumeOptions[0]?.value)}
               </div>
             )}
@@ -449,20 +368,20 @@ export default function VolumeStructure({
           <div>
             <div
               className={cn(
-                'border-theme flex flex-wrap items-center gap-4 border-t pt-4 transition-opacity',
+                'flex flex-wrap items-center gap-4 border-t border-border pt-4 transition-opacity',
                 loading && 'opacity-60',
               )}
             >
               <div className="flex items-center gap-2">
                 <div className="h-3 w-3 rounded-full bg-accent"></div>
-                <span className="text-primary text-sm font-semibold">
+                <span className="text-sm font-semibold text-foreground">
                   {pluralize(totalHadithsCount, 'hadith')}
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
                 <div className="h-3 w-3 rounded-full bg-foreground-faint"></div>
-                <span className="text-primary text-sm font-semibold">
+                <span className="text-sm font-semibold text-foreground">
                   {showDirectChapterGrid
                     ? pluralize(totalChapterCount, 'chapter')
                     : pluralize(categoryEntries.length, 'category', 'categories')}
@@ -471,17 +390,11 @@ export default function VolumeStructure({
 
               <div className="flex items-center gap-2">
                 <div className="h-3 w-3 rounded-full bg-foreground-faint"></div>
-                <span className="text-primary text-sm font-semibold">
-                  {selectedVolume === 'all'
-                    ? bookId.includes('Al-Kafi')
-                      ? 'All Al-Kāfi Volumes'
-                      : `All Volumes`
-                    : getVolumeLabelForValue(volumes, selectedVolume)}
-                </span>
+                <span className="text-sm font-semibold text-foreground">{selectionLabel}</span>
               </div>
             </div>
 
-            <p className="text-secondary mt-4 text-sm">
+            <p className="mt-4 text-sm text-foreground-muted">
               {showDirectChapterGrid
                 ? 'Browse chapters directly. Click any chapter to read all hadiths in that chapter.'
                 : 'Browse the complete structure of the selected book. Click on categories to expand them and view chapters. Click on any chapter to read all hadiths in that chapter.'}
@@ -493,10 +406,10 @@ export default function VolumeStructure({
       {/* Loading State — only before there's anything to show; reloads keep the
           previous structure on screen (dimmed) so the page doesn't collapse. */}
       {loading && !hasStructure && (
-        <div className="border-theme bg-card shadow-soft rounded-xl border p-12">
+        <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-12">
           <div className="flex items-center justify-center">
-            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-zinc-400"></div>
-            <span className="text-secondary ml-3">Loading book structure...</span>
+            <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
+            <span className="ml-3 text-foreground-muted">Loading book structure...</span>
           </div>
         </div>
       )}
@@ -515,119 +428,118 @@ export default function VolumeStructure({
         >
           {/* Direct chapters for structures whose only top-level category is a generic wrapper. */}
           {showDirectChapterGrid && singleGenericCategoryEntry && (
-            <div className="border-theme bg-card shadow-soft rounded-2xl border">
+            <div className="shadow-soft rounded-2xl border border-border bg-surface-1">
               <div className="flex flex-col gap-3 border-b border-border px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="text-primary text-lg font-bold">Chapters</h3>
+                  <h3 className="text-lg font-bold text-foreground">Chapters</h3>
                 </div>
                 <div className="text-left sm:text-right">
-                  <div className="text-primary text-sm font-semibold">
+                  <div className="text-sm font-semibold text-foreground">
                     {pluralize(singleGenericCategoryEntry[1].totalHadiths, 'hadith')}
                   </div>
-                  <div className="text-secondary text-xs">
-                    {pluralize(
-                      Object.keys(singleGenericCategoryEntry[1].chapters).length,
-                      'chapter',
-                    )}
+                  <div className="text-xs text-foreground-muted">
+                    {pluralize(countChapters(singleGenericCategoryEntry[1]), 'chapter')}
                   </div>
                 </div>
               </div>
-              <div className="p-4 sm:p-6">{renderChapterGrid(singleGenericCategoryEntry[1])}</div>
+              <div className="p-4 sm:p-6">
+                <ChapterGrid
+                  key={String(selectedVolume)}
+                  entries={chapterEntries.get(singleGenericCategoryEntry[0]) ?? []}
+                  renderAll={restoringScroll}
+                  renderCard={renderChapterCard}
+                />
+              </div>
             </div>
           )}
 
           {/* Categories and Chapters */}
           {!showDirectChapterGrid && (
             <div className="space-y-6">
-              {Object.entries(volumeSummary).map(([categoryKey, category]) => (
-                <div
-                  key={categoryKey}
-                  className="border-theme hover:shadow-medium bg-card shadow-soft rounded-2xl border transition-shadow duration-200"
-                >
-                  {/* Category Header */}
-                  <button
-                    type="button"
-                    onClick={() => toggleCategory(categoryKey)}
-                    aria-expanded={expandedCategories.has(categoryKey)}
-                    className={cn(
-                      'hover:bg-card-hover group flex w-full items-center justify-between px-6 py-5 transition-colors duration-200',
-                      expandedCategories.has(categoryKey) ? 'rounded-t-2xl' : 'rounded-2xl',
-                    )}
+              {categoryEntries.map(([categoryKey, category]) => {
+                const expanded = expandedCategories.has(categoryKey)
+                return (
+                  <div
+                    key={categoryKey}
+                    className="hover:shadow-medium shadow-soft rounded-2xl border border-border bg-surface-1 transition-shadow duration-200"
                   >
-                    <div className="flex items-center gap-4">
-                      <div
-                        className={`transition-transform duration-200 ${expandedCategories.has(categoryKey) ? 'rotate-90' : 'rotate-0'}`}
-                      >
-                        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800 transition-all duration-200 group-hover:bg-zinc-700">
-                          <svg
-                            className="h-4 w-4 text-zinc-400"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M9 5l7 7-7 7"
-                            />
-                          </svg>
+                    {/* Category Header */}
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory(categoryKey)}
+                      aria-expanded={expanded}
+                      className={cn(
+                        'group flex w-full items-center justify-between gap-4 px-6 py-5 transition-colors duration-200 hover:bg-surface-2',
+                        expanded ? 'rounded-t-2xl' : 'rounded-2xl',
+                      )}
+                    >
+                      <div className="flex items-center gap-4">
+                        <div
+                          className={cn(
+                            'shrink-0 transition-transform duration-200',
+                            expanded ? 'rotate-90' : 'rotate-0',
+                          )}
+                        >
+                          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground-faint/20 transition-colors duration-200 group-hover:bg-foreground-faint/40">
+                            <svg
+                              className="h-4 w-4 text-foreground-muted"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                              aria-hidden
+                            >
+                              <path
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth={2}
+                                d="M9 5l7 7-7 7"
+                              />
+                            </svg>
+                          </div>
                         </div>
+                        <h3 className="text-left text-lg font-bold text-foreground">
+                          {category.category}
+                        </h3>
                       </div>
-                      <h3 className="text-primary text-left text-lg font-bold transition-colors group-hover:text-foreground">
-                        {category.category}
-                      </h3>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <div className="text-primary text-sm font-semibold">
-                          {pluralize(category.totalHadiths, 'hadith')}
+                      <div className="flex shrink-0 items-center gap-4">
+                        <div className="text-right">
+                          <div className="text-sm font-semibold text-foreground">
+                            {pluralize(category.totalHadiths, 'hadith')}
+                          </div>
+                          <div className="text-xs text-foreground-muted">
+                            {pluralize(countChapters(category), 'chapter')}
+                          </div>
                         </div>
-                        <div className="text-secondary text-xs">
-                          {pluralize(Object.keys(category.chapters).length, 'chapter')}
-                        </div>
+                        <div className="h-12 w-1 rounded-full bg-foreground-faint/40"></div>
                       </div>
-                      <div className="h-12 w-1 rounded-full bg-zinc-700"></div>
-                    </div>
-                  </button>
+                    </button>
 
-                  {/* Chapters */}
-                  {expandedCategories.has(categoryKey) && (
-                    <div className="border-theme rounded-b-2xl border-t p-4 duration-300 animate-in slide-in-from-top-2 sm:p-6">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
-                        {Object.entries(category.chapters).map(([chapterKey, chapter]) =>
-                          renderChapterCard(category, chapterKey, chapter),
-                        )}
+                    {/* Chapters */}
+                    {expanded && (
+                      <div className="rounded-b-2xl border-t border-border p-4 duration-300 animate-in slide-in-from-top-2 motion-reduce:animate-none sm:p-6">
+                        <ChapterGrid
+                          entries={chapterEntries.get(categoryKey) ?? []}
+                          renderAll={restoringScroll}
+                          renderCard={renderChapterCard}
+                        />
                       </div>
-                    </div>
-                  )}
-                </div>
-              ))}
+                    )}
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>
       )}
 
       {/* Empty State */}
-      {!loading && !error && Object.keys(volumeSummary).length === 0 && (
-        <div className="border-theme bg-card shadow-soft rounded-2xl border p-12 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-800">
-            <svg
-              className="h-8 w-8 text-zinc-500"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-                d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-              />
-            </svg>
+      {!loading && !error && !hasStructure && (
+        <div className="shadow-soft rounded-2xl border border-border bg-surface-1 p-12 text-center">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-2">
+            <BookIcon className="h-8 w-8 text-foreground-faint" />
           </div>
-          <h3 className="text-primary mb-2 text-lg font-semibold">No chapters found</h3>
-          <p className="text-secondary">This selection doesn&apos;t contain any chapters.</p>
+          <h3 className="mb-2 text-lg font-semibold text-foreground">No chapters found</h3>
+          <p className="text-foreground-muted">This selection doesn&apos;t contain any chapters.</p>
         </div>
       )}
     </div>

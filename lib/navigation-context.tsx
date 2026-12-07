@@ -19,7 +19,6 @@ interface NavigationContextType {
   saveSearchState: (searchState: SearchState | null, path?: string) => void
   restoreScrollPosition: (path?: string) => number
   getSearchState: (path?: string) => SearchState | null
-  clearNavigationState: () => void
 }
 
 const NavigationContext = createContext<NavigationContextType | undefined>(undefined)
@@ -70,25 +69,14 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     return stateRef.current[path]?.searchState ?? null
   }, [])
 
-  const clearNavigationState = useCallback(() => {
-    setStateByPath({})
-  }, [])
-
   const value = useMemo<NavigationContextType>(
     () => ({
       saveScrollPosition,
       saveSearchState,
       restoreScrollPosition,
       getSearchState,
-      clearNavigationState,
     }),
-    [
-      saveScrollPosition,
-      saveSearchState,
-      restoreScrollPosition,
-      getSearchState,
-      clearNavigationState,
-    ],
+    [saveScrollPosition, saveSearchState, restoreScrollPosition, getSearchState],
   )
 
   return <NavigationContext.Provider value={value}>{children}</NavigationContext.Provider>

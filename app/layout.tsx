@@ -1,12 +1,13 @@
 import './globals.css'
-import { Inter, Lora, Merriweather, Noto_Sans_Arabic, Space_Mono } from 'next/font/google'
+import { Inter, Lora, Merriweather, Noto_Sans_Arabic } from 'next/font/google'
 import ClientProviders from '@/components/ClientProviders'
 import TopBar from '@/components/TopBar'
 import BottomNav from '@/components/BottomNav'
 import SettingsSidebar from '@/components/SettingsSidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import favicon from './favicon.ico'
+import { SETTINGS_BOOTSTRAP_SCRIPT } from '@/lib/settings-bootstrap'
 import { SpeedInsights } from '@vercel/speed-insights/next'
+import { withBasePath } from '@/lib/assets'
 
 const inter = Inter({
   subsets: ['latin'],
@@ -31,18 +32,11 @@ const merriweather = Merriweather({
 
 // Self-hosted (build-time) instead of a runtime Google Fonts request, keeping
 // the app free of external calls. Noto Sans Arabic is the fallback for glyphs
-// the primary Uthman Taha face excludes; Space Mono is used in a few UI spots.
+// the primary Uthman Taha face excludes.
 const notoSansArabic = Noto_Sans_Arabic({
   subsets: ['arabic'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-noto-arabic',
-  display: 'swap',
-})
-
-const spaceMono = Space_Mono({
-  subsets: ['latin'],
-  weight: ['400', '700'],
-  variable: '--font-space-mono',
   display: 'swap',
 })
 
@@ -59,6 +53,7 @@ export const viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
+  viewportFit: 'cover',
   themeColor: '#0b0b0b',
 }
 
@@ -67,17 +62,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="en"
       translate="no"
-      className={`notranslate ${inter.variable} ${lora.variable} ${merriweather.variable} ${notoSansArabic.variable} ${spaceMono.variable}`}
+      className={`notranslate ${inter.variable} ${lora.variable} ${merriweather.variable} ${notoSansArabic.variable}`}
       data-motion="full"
       suppressHydrationWarning
     >
       <head>
         <meta name="google" content="notranslate" />
         <meta httpEquiv="Content-Language" content="en" />
-        <link rel="icon" href={favicon.src} />
+        {/* Applies saved settings (layout width, motion, font sizes) before first paint;
+            mirrors lib/settings-context.tsx — see lib/settings-bootstrap.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: SETTINGS_BOOTSTRAP_SCRIPT }} />
         <link
           rel="preload"
-          href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/fonts/UthmanicHafs1Ver18.woff2`}
+          href={withBasePath('/fonts/UthmanicHafs1Ver18.woff2')}
           as="font"
           type="font/woff2"
           crossOrigin="anonymous"

@@ -23,6 +23,9 @@ function memGet(key: string): CacheEntry | null {
     memoryCache.delete(key)
     return null
   }
+  // Refresh recency (Map keeps insertion order) so eviction is least-recently-used.
+  memoryCache.delete(key)
+  memoryCache.set(key, entry)
   return entry
 }
 
@@ -108,6 +111,9 @@ async function idbSet(entry: CacheEntry): Promise<void> {
       store.put(entry)
       tx.oncomplete = () => resolve()
       tx.onerror = () => resolve()
+      // A quota-exceeded write aborts the transaction without an error event
+      // on it, so without this the awaiting caller would hang forever.
+      tx.onabort = () => resolve()
     })
   } catch {
     // Silently fail – cache is best-effort

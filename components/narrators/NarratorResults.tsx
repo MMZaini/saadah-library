@@ -9,7 +9,11 @@ import { containsArabic, getHighlightSegments } from '@/lib/search-utils'
 import { getNarratorHighlightSegments } from '@/lib/data/rijal-transliteration'
 import { cleanNarratorName } from '@/lib/data/rijal-display'
 import type { NarratorSearchResult } from '@/lib/data/rijal-types'
-import { isSplitNarratorView, MIN_NARRATOR_QUERY_LENGTH } from '@/lib/use-narrator-search'
+import {
+  isSplitNarratorView,
+  markNarratorOpenedFromSearch,
+  MIN_NARRATOR_QUERY_LENGTH,
+} from '@/lib/use-narrator-search'
 
 interface NarratorResultsProps {
   query: string
@@ -22,6 +26,8 @@ interface NarratorResultsProps {
   tooShort: boolean
   onSelect: (id: string) => void
   onClear: () => void
+  /** Run the query again after a failed search. */
+  onRetry: () => void
 }
 
 export default function NarratorResults({
@@ -34,6 +40,7 @@ export default function NarratorResults({
   tooShort,
   onSelect,
   onClear,
+  onRetry,
 }: NarratorResultsProps) {
   const trimmed = query.trim()
   const queryIsArabic = containsArabic(trimmed)
@@ -86,27 +93,29 @@ export default function NarratorResults({
           <h2 className="truncate text-base font-semibold text-foreground">
             Results for “{trimmed}”
           </h2>
-          <p className="mt-1 text-sm text-foreground-muted">
-            {tooShort ? (
-              `Type at least ${MIN_NARRATOR_QUERY_LENGTH} characters to search.`
-            ) : loading ? (
-              <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                Searching…
-              </span>
-            ) : total > results.length ? (
-              <>
-                Showing the top {results.length} of{' '}
-                <span className="font-medium text-accent">{total.toLocaleString()}</span> — add more
-                of the name to narrow it down.
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-accent">{total}</span>{' '}
-                {total === 1 ? 'narrator' : 'narrators'} found
-              </>
-            )}
-          </p>
+          {!error && (
+            <p className="mt-1 text-sm text-foreground-muted">
+              {tooShort ? (
+                `Type at least ${MIN_NARRATOR_QUERY_LENGTH} characters to search.`
+              ) : loading ? (
+                <span className="flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  Searching…
+                </span>
+              ) : total > results.length ? (
+                <>
+                  Showing the top {results.length} of{' '}
+                  <span className="font-medium text-accent">{total.toLocaleString()}</span> — add
+                  more of the name to narrow it down.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium text-accent">{total}</span>{' '}
+                  {total === 1 ? 'narrator' : 'narrators'} found
+                </>
+              )}
+            </p>
+          )}
         </div>
         <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5" onClick={onClear}>
           <X className="h-3.5 w-3.5" />
@@ -115,8 +124,11 @@ export default function NarratorResults({
       </div>
 
       {error && (
-        <div className="shrink-0 border-b border-border px-4 py-3 text-sm text-destructive">
-          {error}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3 text-sm text-destructive">
+          <span>{error}</span>
+          <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={onRetry}>
+            Retry
+          </Button>
         </div>
       )}
 
@@ -126,7 +138,7 @@ export default function NarratorResults({
           loading && results.length > 0 && 'opacity-60',
         )}
       >
-        {tooShort ? null : loading && results.length === 0 ? (
+        {error || tooShort ? null : loading && results.length === 0 ? (
           <div className="flex items-center justify-center py-16">
             <Loader2 className="h-6 w-6 animate-spin text-foreground-faint" />
           </div>
@@ -149,9 +161,14 @@ export default function NarratorResults({
                     event.ctrlKey ||
                     event.shiftKey ||
                     event.altKey ||
-                    event.button !== 0 ||
-                    !isSplitNarratorView()
+                    event.button !== 0
                   ) {
+                    return
+                  }
+                  if (!isSplitNarratorView()) {
+                    // Navigating to the entry page: let it offer "Back to search"
+                    // as a real history Back.
+                    markNarratorOpenedFromSearch(result.id)
                     return
                   }
                   event.preventDefault()

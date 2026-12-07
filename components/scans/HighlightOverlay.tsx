@@ -17,13 +17,23 @@ import {
   type ResizeHandle,
   type UnderlineMoveAxis,
 } from '@/lib/scan-highlight-geometry'
+import { isConstrainedDevice } from '@/lib/device'
+import {
+  capCanvasScale,
+  SCAN_CANVAS_MAX_PIXELS,
+  SCAN_CANVAS_MAX_PIXELS_CONSTRAINED,
+} from '@/lib/scan-viewer'
 import { cn } from '@/lib/utils'
 import type { ScanTool } from './PageCanvas'
 
 const MIN_DRAW_PX = 6
 const MIN_RESIZE_PX = 12
+// Underline touch target height in CSS px, ending at the baseline (at any zoom).
 const UNDERLINE_HIT_PX = 12
 const AXIS_LOCK_THRESHOLD_PX = 4
+const MAX_UNDERLINE_CANVAS_PIXELS = isConstrainedDevice()
+  ? SCAN_CANVAS_MAX_PIXELS_CONSTRAINED
+  : SCAN_CANVAS_MAX_PIXELS
 
 // Every interaction belongs to the primary pointer that started it, so a second
 // finger (or palm) can neither move the draft nor end/commit it.
@@ -84,12 +94,15 @@ interface UnderlineCanvasProps {
 
 /**
  * Paints draft and committed underline ink through the exact same pixel grid.
- * Its backing store is the full page at device-pixel ratio, so it is mounted
- * only on pages that actually have underline ink to show.
+ * Its backing store is the full page at device-pixel ratio (capped like the page
+ * canvas), so it is mounted only on pages that actually have underline ink to show.
  */
 function UnderlineCanvas({ highlights, draft, draftColor }: UnderlineCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  // The latest paint, for the (mount-once) resize observer to call.
+  const paintRef = useRef<() => void>(() => {})
 
+  // Repaint whenever the ink changes (once per pointer move while drawing).
   useLayoutEffect(() => {
     const canvas = canvasRef.current
     // The overlay is the canvas's DOM parent. Not read via the overlay's ref:
@@ -103,7 +116,12 @@ function UnderlineCanvas({ highlights, draft, draftColor }: UnderlineCanvasProps
       const bounds = overlay.getBoundingClientRect()
       if (bounds.width <= 0 || bounds.height <= 0) return
 
-      const dpr = Math.max(1, window.devicePixelRatio || 1)
+      const dpr = capCanvasScale(
+        bounds.width,
+        bounds.height,
+        Math.max(1, window.devicePixelRatio || 1),
+        MAX_UNDERLINE_CANVAS_PIXELS,
+      )
       const width = Math.max(1, Math.round(bounds.width * dpr))
       const height = Math.max(1, Math.round(bounds.height * dpr))
       if (canvas.width !== width) canvas.width = width
@@ -129,17 +147,30 @@ function UnderlineCanvas({ highlights, draft, draftColor }: UnderlineCanvasProps
       }
     }
 
+    paintRef.current = paint
     paint()
-    const observer = new ResizeObserver(paint)
+  }, [draft, draftColor, highlights])
+
+  // Repaint at the new size when the page reflows (zoom, resize). Set up once,
+  // rather than per ink change, so drawing doesn't recreate it on every move.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current
+    const overlay = canvas?.parentElement
+    if (!canvas || !overlay) return
+    const repaint = () => paintRef.current()
+    const observer = new ResizeObserver(repaint)
     observer.observe(overlay)
     // Browser zoom and moving the window between screens can change DPR
     // without changing the overlay's CSS dimensions.
-    window.addEventListener('resize', paint)
+    window.addEventListener('resize', repaint)
     return () => {
       observer.disconnect()
-      window.removeEventListener('resize', paint)
+      window.removeEventListener('resize', repaint)
+      // Give the backing store back when the page loses its last underline.
+      canvas.width = 0
+      canvas.height = 0
     }
-  }, [draft, draftColor, highlights])
+  }, [])
 
   return (
     <canvas
@@ -289,9 +320,10 @@ export default function HighlightOverlay({
       const finalDraft = resolveDrawCommit(draftRef.current, releaseFallback)
       if (bounds && finalDraft && finalDraft.w * bounds.width >= MIN_DRAW_PX) {
         if (tool === 'underline') {
-          // A natural left-to-right stroke has almost no height. Preserve a
-          // touch-friendly editable area ending at the user's baseline while
-          // rendering only its bottom edge as the underline.
+          // A natural left-to-right stroke has almost no height. The stored rect
+          // keeps a small area ending at the user's baseline (only its bottom
+          // edge is ink); the on-screen hit target is sized in CSS px at render
+          // time, so it stays usable whatever the zoom was when this was drawn.
           const minHeight = Math.min(1, UNDERLINE_HIT_PX / bounds.height)
           onAddHighlight(pageNum, ensureUnderlineHitArea(finalDraft, minHeight))
         } else if (finalDraft.h * bounds.height >= MIN_DRAW_PX) {
@@ -356,9 +388,13 @@ export default function HighlightOverlay({
               className={cn('absolute', tool === 'select' ? 'cursor-move' : 'pointer-events-none')}
               style={{
                 left: `${highlight.x * 100}%`,
-                top: `${highlight.y * 100}%`,
                 width: `${highlight.w * 100}%`,
-                height: `${highlight.h * 100}%`,
+                // An underline's box is its touch target: a fixed CSS height whose
+                // bottom edge is the baseline (y + h), whatever the current zoom.
+                top: isUnderline
+                  ? `calc(${(highlight.y + highlight.h) * 100}% - ${UNDERLINE_HIT_PX}px)`
+                  : `${highlight.y * 100}%`,
+                height: isUnderline ? UNDERLINE_HIT_PX : `${highlight.h * 100}%`,
                 touchAction: tool === 'select' ? 'none' : undefined,
                 boxShadow:
                   selected && !isUnderline

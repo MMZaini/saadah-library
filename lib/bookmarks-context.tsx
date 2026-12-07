@@ -34,12 +34,23 @@ export interface BookmarkData {
   notes?: string
 }
 
+export interface ImportBookmarksResult {
+  /** Entries actually kept in the list (after validation, de-duplication and the cap). */
+  imported: number
+  /** Entries skipped because the same hadith was already bookmarked. */
+  duplicates: number
+  /** Entries skipped because they were malformed. */
+  invalid: number
+  /** Bookmarks (imported or existing, oldest first) evicted to stay within MAX_BOOKMARKS. */
+  dropped: number
+}
+
 type BookmarksContextType = {
   bookmarks: BookmarkData[]
   addBookmark: (hadith: Hadith) => void
   removeBookmark: (bookId: string, hadithId: number) => void
   updateBookmarkNotes: (bookId: string, hadithId: number, notes: string) => void
-  importBookmarks: (bookmarks: BookmarkData[]) => { imported: number; duplicates: number }
+  importBookmarks: (bookmarks: unknown[]) => ImportBookmarksResult
   isBookmarked: (bookId: string, hadithId: number) => boolean
   bookmarkCount: number
   isHydrated: boolean
@@ -50,6 +61,49 @@ const BookmarksContext = createContext<BookmarksContextType | null>(null)
 const STORAGE_KEY = 'bookmarkedHadiths'
 const MAX_BOOKMARKS = 1000 // Limit to prevent localStorage bloat
 const MAX_PREVIEW_LENGTH = 200 // Preview text length
+
+const bookmarkKey = (bookmark: Pick<BookmarkData, 'bookId' | 'id'>) =>
+  `${bookmark.bookId}::${bookmark.id}`
+
+const optionalString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value ? value : undefined
+
+/**
+ * Whitelist and coerce one stored / imported entry. Returns null when the entry
+ * can't identify a hadith; optional fields of the wrong type are dropped rather
+ * than kept (a stray `{}` in `preview` or `notes` would otherwise crash rendering).
+ * Storage and import files are untrusted, so every field is validated here.
+ */
+function sanitizeBookmark(value: unknown): BookmarkData | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+
+  if (typeof raw.id !== 'number' || !Number.isFinite(raw.id)) return null
+  if (typeof raw.bookId !== 'string' || !raw.bookId) return null
+  if (typeof raw.book !== 'string') return null
+
+  const category = typeof raw.category === 'string' ? raw.category : ''
+  const chapter = typeof raw.chapter === 'string' ? raw.chapter : ''
+
+  const bookmark: BookmarkData = {
+    id: raw.id,
+    bookId: raw.bookId,
+    book: raw.book,
+    category,
+    chapter,
+    timestamp:
+      typeof raw.timestamp === 'number' && Number.isFinite(raw.timestamp) && raw.timestamp > 0
+        ? raw.timestamp
+        : Date.now(),
+    preview: optionalString(raw.preview) ?? `${raw.book} - ${chapter}`,
+  }
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) bookmark.volume = raw.volume
+  const arabicPreview = optionalString(raw.arabicPreview)
+  if (arabicPreview) bookmark.arabicPreview = arabicPreview
+  const notes = optionalString(raw.notes)
+  if (notes) bookmark.notes = notes
+  return bookmark
+}
 
 export function BookmarksProvider({ children }: { children: React.ReactNode }) {
   const [bookmarks, setBookmarks] = useState<BookmarkData[]>([])
@@ -71,17 +125,25 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
       if (saved) {
-        const parsed = JSON.parse(saved) as BookmarkData[]
-        // Validate the data structure and sort by timestamp (newest first)
-        const validBookmarks = parsed
-          .filter(
-            (bookmark) =>
-              typeof bookmark.id === 'number' &&
-              typeof bookmark.bookId === 'string' &&
-              typeof bookmark.book === 'string' &&
-              typeof bookmark.timestamp === 'number',
+        const parsed: unknown = JSON.parse(saved)
+        if (!Array.isArray(parsed)) throw new Error('Saved bookmarks are not a list')
+
+        // Keep every valid entry (dropping bad ones individually), de-duplicate,
+        // and sort by timestamp (newest first).
+        const seen = new Set<string>()
+        const validBookmarks: BookmarkData[] = []
+        for (const entry of parsed) {
+          const bookmark = sanitizeBookmark(entry)
+          if (!bookmark || seen.has(bookmarkKey(bookmark))) continue
+          seen.add(bookmarkKey(bookmark))
+          validBookmarks.push(bookmark)
+        }
+        validBookmarks.sort((a, b) => b.timestamp - a.timestamp)
+        if (validBookmarks.length < parsed.length) {
+          console.warn(
+            `Ignored ${parsed.length - validBookmarks.length} invalid or duplicate saved bookmark(s).`,
           )
-          .sort((a, b) => b.timestamp - a.timestamp)
+        }
 
         setBookmarks(validBookmarks)
       }
@@ -105,16 +167,12 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       console.error('Failed to save bookmarks to localStorage:', error)
 
-      // Try to handle quota exceeded error
+      // Never discard the user's bookmarks or notes to make room: keep them in
+      // memory (and exportable) and just report that they aren't persisted.
       if (isQuotaExceededError(error)) {
-        try {
-          // Remove oldest bookmarks and try again
-          const reducedBookmarks = bookmarks.slice(0, Math.floor(MAX_BOOKMARKS / 2))
-          setBookmarks(reducedBookmarks)
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(reducedBookmarks))
-        } catch (clearError) {
-          console.error('Failed to save reduced bookmarks:', clearError)
-        }
+        console.warn(
+          'Browser storage is full; bookmarks and notes are kept for this session but not saved. Export them to avoid losing them.',
+        )
       }
     }
   }, [bookmarks, isHydrated])
@@ -178,56 +236,48 @@ export function BookmarksProvider({ children }: { children: React.ReactNode }) {
     )
   }, [])
 
-  const importBookmarks = useCallback((importedBookmarks: BookmarkData[]) => {
+  const importBookmarks = useCallback((importedBookmarks: unknown[]): ImportBookmarksResult => {
     // Pure merge: run once on the current list for the counts the caller shows,
     // and again inside the state updater (which React may call later or twice).
     const merge = (prev: BookmarkData[]) => {
       let duplicates = 0
-      const existingKeys = new Set(prev.map((bookmark) => `${bookmark.bookId}::${bookmark.id}`))
-      const newBookmarks: BookmarkData[] = []
-      for (const bookmark of importedBookmarks) {
-        const key = `${bookmark.bookId}::${bookmark.id}`
-        if (existingKeys.has(key)) {
+      let invalid = 0
+      const existingKeys = new Set(prev.map(bookmarkKey))
+      const fresh: BookmarkData[] = []
+      for (const entry of importedBookmarks) {
+        const bookmark = sanitizeBookmark(entry)
+        if (!bookmark) {
+          invalid++
+        } else if (existingKeys.has(bookmarkKey(bookmark))) {
           duplicates++
         } else {
-          // Validate the bookmark structure
-          if (
-            typeof bookmark.id === 'number' &&
-            typeof bookmark.bookId === 'string' &&
-            typeof bookmark.book === 'string' &&
-            typeof bookmark.category === 'string' &&
-            typeof bookmark.chapter === 'string' &&
-            typeof bookmark.timestamp === 'number'
-          ) {
-            newBookmarks.push({
-              ...bookmark,
-              timestamp: bookmark.timestamp || Date.now(),
-              preview: bookmark.preview || `${bookmark.book} - ${bookmark.chapter}`,
-              arabicPreview: bookmark.arabicPreview || undefined,
-              notes: bookmark.notes || undefined,
-            })
-            existingKeys.add(key)
-          }
+          existingKeys.add(bookmarkKey(bookmark))
+          fresh.push(bookmark)
         }
       }
-      const updated = [...newBookmarks, ...prev]
+      // Newest first by timestamp; when over the cap the oldest entries fall off,
+      // whether they were imported or already saved.
+      const merged = [...fresh, ...prev].sort((a, b) => b.timestamp - a.timestamp)
+      const updated = merged.length > MAX_BOOKMARKS ? merged.slice(0, MAX_BOOKMARKS) : merged
+      const kept = new Set(updated)
       return {
-        updated: updated.length > MAX_BOOKMARKS ? updated.slice(0, MAX_BOOKMARKS) : updated,
-        imported: newBookmarks.length,
+        updated,
+        imported: fresh.filter((bookmark) => kept.has(bookmark)).length,
         duplicates,
+        invalid,
+        dropped: merged.length - updated.length,
       }
     }
-    const { imported, duplicates } = merge(bookmarksRef.current)
+    const { updated, ...result } = merge(bookmarksRef.current)
+    // Keep the ref current right away so back-to-back imports see this one.
+    bookmarksRef.current = updated
     setBookmarks((prev) => merge(prev).updated)
-    return { imported, duplicates }
+    return result
   }, [])
 
   // O(1) membership lookups — HadithCard checks this on every render and
   // bookmark lists can hold up to MAX_BOOKMARKS entries.
-  const bookmarkKeys = useMemo(
-    () => new Set(bookmarks.map((bookmark) => `${bookmark.bookId}::${bookmark.id}`)),
-    [bookmarks],
-  )
+  const bookmarkKeys = useMemo(() => new Set(bookmarks.map(bookmarkKey)), [bookmarks])
 
   const isBookmarked = useCallback(
     (bookId: string, hadithId: number) => bookmarkKeys.has(`${bookId}::${hadithId}`),

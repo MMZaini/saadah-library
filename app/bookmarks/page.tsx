@@ -1,17 +1,31 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useBookmarks } from '@/lib/bookmarks-context'
 import { useNarratorBookmarks } from '@/lib/narrator-bookmarks-context'
 import { usePageSearch } from '@/lib/search-context'
+import { useDocumentTitle } from '@/lib/use-document-title'
 import BookmarksNarrations from '@/components/BookmarksNarrations'
 import BookmarksNarrators from '@/components/BookmarksNarrators'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Bookmark, Download, Upload, UserSearch, ScrollText } from 'lucide-react'
+import { Bookmark, Download, Upload, UserSearch, ScrollText, X } from 'lucide-react'
 
 type Tab = 'narrations' | 'narrators'
+
+function DismissButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      className="shrink-0 rounded-sm p-0.5 text-foreground-muted transition-colors hover:text-foreground"
+    >
+      <X className="h-4 w-4" />
+    </button>
+  )
+}
 
 export default function BookmarksPage() {
   const { bookmarks, bookmarkCount, importBookmarks } = useBookmarks()
@@ -21,14 +35,36 @@ export default function BookmarksPage() {
     placeholder: 'Search bookmarks…',
     resetKey: 'bookmarks',
   })
+  useDocumentTitle('Bookmarks')
   const [activeTab, setActiveTab] = useState<Tab>('narrations')
   const [importMessage, setImportMessage] = useState<string | null>(null)
+  const [importWarning, setImportWarning] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // Held in a ref so a newer import can cancel the previous timer instead of
+  // having it erase the newer message early.
+  const messageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearMessageTimer = () => {
+    if (messageTimerRef.current) {
+      clearTimeout(messageTimerRef.current)
+      messageTimerRef.current = null
+    }
+  }
+
+  useEffect(() => clearMessageTimer, [])
+
+  const clearMessages = () => {
+    clearMessageTimer()
+    setImportMessage(null)
+    setImportWarning(null)
+    setError(null)
+  }
 
   const totalCount = bookmarkCount + narratorBookmarkCount
 
   const handleExportBookmarks = () => {
+    clearMessages()
     try {
       const exportData = {
         version: '1.1',
@@ -67,6 +103,7 @@ export default function BookmarksPage() {
     const file = event.target.files?.[0]
     if (!file) return
 
+    clearMessages()
     const reader = new FileReader()
     reader.onload = (e) => {
       try {
@@ -79,30 +116,37 @@ export default function BookmarksPage() {
           throw new Error('Invalid bookmark file format')
         }
 
+        const plural = (count: number, noun: string) => `${count} ${noun}${count !== 1 ? 's' : ''}`
+        const skipped = (duplicates: number, invalid = 0) => {
+          const notes = [
+            duplicates > 0 ? `${plural(duplicates, 'duplicate')} skipped` : '',
+            invalid > 0 ? `${invalid} invalid entr${invalid !== 1 ? 'ies' : 'y'} skipped` : '',
+          ].filter(Boolean)
+          return notes.length > 0 ? ` (${notes.join(', ')})` : ''
+        }
+
         const parts: string[] = []
+        let warning: string | null = null
         if (hasHadiths) {
-          const { imported, duplicates } = importBookmarks(data.bookmarks)
-          parts.push(
-            `${imported} narration${imported !== 1 ? 's' : ''}${
-              duplicates > 0
-                ? ` (${duplicates} duplicate${duplicates !== 1 ? 's' : ''} skipped)`
-                : ''
-            }`,
-          )
+          const { imported, duplicates, invalid, dropped } = importBookmarks(data.bookmarks)
+          parts.push(`${plural(imported, 'narration')}${skipped(duplicates, invalid)}`)
+          if (dropped > 0) {
+            warning = `Bookmarks are limited to 1000 narrations, so the ${dropped} oldest ${
+              dropped !== 1 ? 'were' : 'was'
+            } not kept. Remove some bookmarks to make room.`
+          }
         }
         if (hasNarrators) {
           const { imported, duplicates } = importNarratorBookmarks(data.narratorBookmarks)
-          parts.push(
-            `${imported} narrator${imported !== 1 ? 's' : ''}${
-              duplicates > 0
-                ? ` (${duplicates} duplicate${duplicates !== 1 ? 's' : ''} skipped)`
-                : ''
-            }`,
-          )
+          parts.push(`${plural(imported, 'narrator')}${skipped(duplicates)}`)
         }
 
         setImportMessage(`Imported ${parts.join(' and ')}.`)
-        setTimeout(() => setImportMessage(null), 5000)
+        setImportWarning(warning)
+        messageTimerRef.current = setTimeout(() => {
+          messageTimerRef.current = null
+          setImportMessage(null)
+        }, 5000)
       } catch (err) {
         console.error('Failed to import bookmarks:', err)
         setError('Failed to import bookmarks. Please check the file format and try again.')
@@ -150,15 +194,34 @@ export default function BookmarksPage() {
 
       {/* Import success */}
       {importMessage && (
-        <div className="mb-6 rounded-lg border border-accent/30 bg-accent/10 p-3">
-          <p className="text-sm text-foreground">{importMessage}</p>
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-2 rounded-lg border border-accent/30 bg-accent/10 p-3"
+        >
+          <p className="flex-1 text-sm text-foreground">{importMessage}</p>
+          <DismissButton label="Dismiss message" onClick={() => setImportMessage(null)} />
+        </div>
+      )}
+
+      {/* Import warning (e.g. the bookmark cap dropped entries) */}
+      {importWarning && (
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-2 rounded-lg border border-bookmark/30 bg-bookmark/10 p-3"
+        >
+          <p className="flex-1 text-sm text-foreground">{importWarning}</p>
+          <DismissButton label="Dismiss warning" onClick={() => setImportWarning(null)} />
         </div>
       )}
 
       {/* Error */}
       {error && (
-        <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/10 p-3">
-          <p className="text-sm text-destructive">{error}</p>
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3"
+        >
+          <p className="flex-1 text-sm text-destructive">{error}</p>
+          <DismissButton label="Dismiss error" onClick={() => setError(null)} />
         </div>
       )}
 

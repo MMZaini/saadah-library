@@ -36,6 +36,7 @@ export default function SearchBar({
   const inputRef = useRef<HTMLInputElement>(null)
   const { history, addToHistory, refreshHistory, clearHistory } = useSearchShortcuts(inputRef)
   const [showHistory, setShowHistory] = useState(false)
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Advertise the keyboard shortcut only where a keyboard is likely (pointer
   // devices). Computed after mount so SSR markup stays stable.
   const [showShortcutHint, setShowShortcutHint] = useState(false)
@@ -46,6 +47,13 @@ export default function SearchBar({
     }
   }, [])
 
+  useEffect(
+    () => () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+    },
+    [],
+  )
+
   const displayPlaceholder =
     showShortcutHint && !placeholder.includes('Ctrl') ? `${placeholder}  (Ctrl+K)` : placeholder
 
@@ -55,27 +63,40 @@ export default function SearchBar({
   }
 
   return (
-    <div className={className}>
+    <div className={className} role="search">
       <div className="relative">
         {/* Fixed height: the clear / filter buttons must never change the bar's size. */}
-        <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 transition-colors focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
+        <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-surface-1 px-2.5 transition-colors focus-within:border-foreground-faint focus-within:ring-1 focus-within:ring-foreground-faint/40">
           <Search className="h-4 w-4 shrink-0 text-foreground-faint" />
           <input
             ref={inputRef}
             placeholder={displayPlaceholder}
+            aria-label={placeholder}
+            enterKeyHint="search"
             value={value}
             onChange={(e) => handleChange(e.target.value)}
             onFocus={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
               if (!value) {
                 refreshHistory()
                 setShowHistory(true)
               }
             }}
-            onBlur={() => setTimeout(() => setShowHistory(false), 200)}
+            onBlur={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current)
+              blurTimerRef.current = setTimeout(() => setShowHistory(false), 200)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 if (value.trim()) addToHistory(value.trim())
                 setShowHistory(false)
+                // Close the on-screen keyboard on phones; keep focus on desktop.
+                if (
+                  typeof window.matchMedia === 'function' &&
+                  window.matchMedia('(pointer: coarse)').matches
+                ) {
+                  inputRef.current?.blur()
+                }
               }
               if (e.key === 'Escape') {
                 setShowHistory(false)
@@ -127,6 +148,7 @@ export default function SearchBar({
             <div className="flex items-center justify-between px-3 py-1.5">
               <span className="text-xs font-medium text-foreground-muted">Recent searches</span>
               <button
+                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={clearHistory}
                 className="text-xs text-foreground-faint transition-colors hover:text-foreground-muted"
@@ -134,9 +156,10 @@ export default function SearchBar({
                 Clear
               </button>
             </div>
-            {history.map((q, i) => (
+            {history.map((q) => (
               <button
-                key={i}
+                key={q}
+                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => handleChange(q)}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface-2"

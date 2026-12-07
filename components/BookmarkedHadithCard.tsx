@@ -38,6 +38,13 @@ export default function BookmarkedHadithCard({
     }
   }, [globalNotesVisible])
 
+  // Seed the draft from the current notes each time editing starts, so it never
+  // goes stale after the bookmark changes (e.g. an import).
+  const handleStartEditing = () => {
+    setNotesValue(bookmark.notes || '')
+    setIsEditingNotes(true)
+  }
+
   const handleSaveNotes = (e: React.FormEvent) => {
     e.preventDefault()
     updateBookmarkNotes(bookmark.bookId, bookmark.id, notesValue)
@@ -100,7 +107,7 @@ export default function BookmarkedHadithCard({
                 </>
               )}
               {!isEditingNotes && (
-                <Button variant="ghost" size="sm" onClick={() => setIsEditingNotes(true)}>
+                <Button variant="ghost" size="sm" onClick={handleStartEditing}>
                   {bookmark.notes ? 'Edit' : 'Add Note'}
                 </Button>
               )}
@@ -112,7 +119,7 @@ export default function BookmarkedHadithCard({
               <textarea
                 value={notesValue}
                 onChange={(e) => setNotesValue(e.target.value)}
-                className="w-full resize-none rounded-md border border-border bg-background p-3 text-sm text-foreground placeholder:text-foreground-faint focus:border-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+                className="w-full resize-none rounded-md border border-border bg-background p-3 text-sm text-foreground placeholder:text-foreground-faint focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 rows={4}
                 placeholder="Add your personal notes about this hadith…"
                 autoFocus

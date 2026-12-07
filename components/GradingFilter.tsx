@@ -120,6 +120,8 @@ export default function GradingFilter({ hadiths, selected, onChange }: GradingFi
         return (
           <button
             key={opt.value}
+            type="button"
+            aria-pressed={isActive}
             onClick={() => toggle(opt.value)}
             className={cn(
               'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors',

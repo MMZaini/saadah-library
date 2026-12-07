@@ -8,6 +8,11 @@ import { normalizeSearchModes } from '@/lib/search-utils'
 
 // The dataset is immutable per release (the manifest version only changes
 // with a deploy), so identical queries can be served from the CDN cache.
+// A 1-character query scans the whole corpus and is never useful. Keep in step
+// with MIN_SEARCH_QUERY_LENGTH in lib/use-server-search.ts (a client module, so
+// it can't be imported here).
+const MIN_QUERY_LENGTH = 2
+
 const SEARCH_CACHE_CONTROL = 'public, max-age=0, s-maxage=86400, stale-while-revalidate=604800'
 
 function jsonWithCache(body: unknown, status = 200) {
@@ -45,7 +50,7 @@ function memoSet(key: string, value: unknown) {
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams
-    const query = searchParams.get('q')
+    const query = searchParams.get('q')?.trim() ?? null
     const bookParam = searchParams.get('book') // comma-separated book IDs for scoped search
     const filterOnly = searchParams.get('filterOnly') === '1'
     const gradingParam = searchParams.get('grading')
@@ -58,6 +63,10 @@ export async function GET(request: NextRequest) {
           .map((b) => b.trim())
           .filter(Boolean)
       : undefined
+
+    if (query && query.length < MIN_QUERY_LENGTH) {
+      return jsonWithCache({ results: [], total: 0, truncated: false })
+    }
 
     const memoKey = `${query ?? ''}|${bookParam ?? ''}|${modeParam ?? ''}|${filterOnly}|${gradingParam ?? ''}|${limit}`
     const memoized = memoGet(memoKey)

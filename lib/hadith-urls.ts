@@ -1,60 +1,36 @@
 // Library-relative (un-basePath-ed) URLs for a hadith and its chapter.
 // Extracted from HadithCard so other surfaces (random hadith, share links)
-// build identical routes. Callers must wrap with withBasePath for raw
-// anchors / router.push (next/link handles it via the middleware rewrite).
+// build identical routes. Callers must wrap with withBasePath for next/link,
+// raw anchors and router.push alike: /read is a middleware rewrite, not a
+// Next basePath, so nothing adds it automatically.
 
 import { Hadith } from './api'
 import { getBookConfig, getBookUrlSlug } from './books-config'
 
-export function getHadithUrl(hadith: Hadith): string {
+function bookRoute(hadith: Hadith): { slug: string; multiVolume: boolean } {
   const bookId = hadith.bookId || ''
-  const cfg = getBookConfig(bookId)
+  const config = getBookConfig(bookId)
+  if (config) {
+    return { slug: getBookUrlSlug(config.bookId), multiVolume: config.hasMultipleVolumes }
+  }
+  // Unknown book: link by its own id. No id at all only happens for very old
+  // bookmarks, which were all Al-Kāfi.
+  return bookId
+    ? { slug: getBookUrlSlug(bookId), multiVolume: false }
+    : { slug: 'al-kafi', multiVolume: true }
+}
 
+export function getHadithUrl(hadith: Hadith): string {
+  const { slug, multiVolume } = bookRoute(hadith)
   // Multi-volume books: ids restart at 1 per volume, so the volume must be in
-  // the URL or the link is ambiguous. Single-volume books need no volume segment.
-  if (cfg?.hasMultipleVolumes && hadith.volume) {
-    const slug = cfg.bookId === 'Al-Kafi' ? 'al-kafi' : getBookUrlSlug(cfg.bookId)
-    return `/${slug}/volume/${hadith.volume}/hadith/${hadith.id}`
-  }
-
-  if (cfg) {
-    return cfg.bookId === 'Al-Kafi'
-      ? `/al-kafi/hadith/${hadith.id}`
-      : `/${getBookUrlSlug(cfg.bookId)}/hadith/${hadith.id}`
-  }
-  if (bookId.includes('Uyun') || hadith.book?.toLowerCase().includes('uyun')) {
-    return hadith.volume
-      ? `/uyun-akhbar-al-rida/volume/${hadith.volume}/hadith/${hadith.id}`
-      : `/Uyun-akhbar-al-Rida/hadith/${hadith.id}`
-  }
-  if (bookId) return `/${getBookUrlSlug(bookId)}/hadith/${hadith.id}`
-  return `/al-kafi/hadith/${hadith.id}`
+  // the URL or the link is ambiguous.
+  return multiVolume && hadith.volume
+    ? `/${slug}/volume/${hadith.volume}/hadith/${hadith.id}`
+    : `/${slug}/hadith/${hadith.id}`
 }
 
 export function getChapterUrl(hadith: Hadith): string {
-  const bookId = hadith.bookId || ''
-  const cfg = getBookConfig(bookId)
-  let basePath = '/al-kafi'
-  let isAlKafi = true
-  let isMultiVolume = false
-
-  if (cfg) {
-    isMultiVolume = Boolean(cfg.hasMultipleVolumes)
-    if (cfg.bookId === 'Al-Kafi') {
-      basePath = '/al-kafi'
-    } else {
-      basePath = `/${getBookUrlSlug(cfg.bookId)}`
-      isAlKafi = false
-    }
-  } else if (bookId.includes('Uyun') || hadith.book?.toLowerCase().includes('uyun')) {
-    basePath = '/Uyun-akhbar-al-Rida'
-    isAlKafi = false
-  } else if (bookId) {
-    basePath = `/${getBookUrlSlug(bookId)}`
-    isAlKafi = false
-  }
-
-  return isAlKafi || isMultiVolume
-    ? `${basePath}/volume/${hadith.volume}/chapter/${hadith.categoryId}/${hadith.chapterInCategoryId}`
-    : `${basePath}/chapter/${hadith.categoryId}/${hadith.chapterInCategoryId}`
+  const { slug, multiVolume } = bookRoute(hadith)
+  const chapter = `chapter/${hadith.categoryId}/${hadith.chapterInCategoryId}`
+  return multiVolume ? `/${slug}/volume/${hadith.volume}/${chapter}` : `/${slug}/${chapter}`
 }

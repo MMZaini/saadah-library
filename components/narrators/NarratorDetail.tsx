@@ -1,6 +1,6 @@
 'use client'
 
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import {
   AlertTriangle,
@@ -132,6 +132,7 @@ export default function NarratorDetail({
   standalone = false,
 }: NarratorDetailProps) {
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { isNarratorBookmarked, addNarratorBookmark, removeNarratorBookmark } =
     useNarratorBookmarks()
   const bookmarked = narrator ? isNarratorBookmarked(narrator.id) : false
@@ -171,10 +172,24 @@ export default function NarratorDetail({
   }, [narrator])
   const displayEntryNumber = narrator?.entryNumber ?? narrator?.sourceEntryNumber
   const pdfViewerUrl = narrator ? getKhoeiRijalViewerUrl(narrator.id) : null
+  // The narrators page already has an h1; only the standalone entry page owns one.
+  const NameHeading = standalone ? 'h1' : 'h2'
+
+  // Drop a pending reset on unmount so it can't touch an unmounted component.
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    },
+    [],
+  )
 
   const flash = useCallback((message: string) => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
     setCopyFeedback(message)
-    setTimeout(() => setCopyFeedback(null), 1500)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null
+      setCopyFeedback(null)
+    }, 1500)
   }, [])
 
   const copyText = useCallback(async () => {
@@ -308,13 +323,13 @@ export default function NarratorDetail({
       </div>
 
       <div className="mt-4 text-right">
-        <h1
+        <NameHeading
           className="font-arabic text-2xl font-semibold leading-relaxed text-foreground sm:text-3xl"
           dir="rtl"
           lang="ar"
         >
           {renderHighlighted(cleanNarratorName(narrator.primaryName))}
-        </h1>
+        </NameHeading>
         <p className="mt-1 text-base italic text-foreground-muted sm:text-lg" dir="ltr">
           {highlightTransliterationToNodes(narrator.transliteratedName, highlightQuery)}
         </p>

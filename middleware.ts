@@ -79,6 +79,8 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  // Run middleware for all paths at root (we filter inside middleware)
-  matcher: '/:path*',
+  // Everything except Next's own build assets and the favicon, which never need
+  // rewriting — every other request (/read/*, book slugs, tools) is filtered
+  // inside the middleware.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 }

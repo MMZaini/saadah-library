@@ -119,6 +119,46 @@ function Seg<T extends string>({
   )
 }
 
+/**
+ * Free-typed while focused (so it can be cleared and retyped); clamped to the
+ * document only on blur/Enter. An empty entry reverts to the current page.
+ */
+function CoverPageInput({
+  value,
+  numPages,
+  onCommit,
+}: {
+  value: number
+  numPages: number
+  onCommit: (page: number) => void
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const commit = () => {
+    if (draft === null) return
+    if (draft.trim() !== '') onCommit(normalizeCoverPage(Number(draft), numPages))
+    setDraft(null)
+  }
+
+  return (
+    <input
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={numPages}
+      value={draft ?? String(value)}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter') return
+        event.preventDefault()
+        commit()
+      }}
+      className="h-8 w-20 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+    />
+  )
+}
+
 function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
   const {
     settings,
@@ -204,18 +244,10 @@ function ExportPanel(props: ScanToolbarProps & { onClose: () => void }) {
             {settings.coverEnabled && pageCoverSelected ? (
               <label className="flex items-center justify-between gap-3 text-sm text-foreground-muted">
                 <span>Cover page</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={numPages}
+                <CoverPageInput
                   value={settings.coverPage}
-                  onChange={(event) => {
-                    const parsed = Number(event.currentTarget.value)
-                    onSettingsChange({
-                      coverPage: normalizeCoverPage(parsed, numPages),
-                    })
-                  }}
-                  className="h-8 w-20 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+                  numPages={numPages}
+                  onCommit={(coverPage) => onSettingsChange({ coverPage })}
                 />
               </label>
             ) : settings.coverEnabled && coverMode === 'book' ? (

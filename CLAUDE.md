@@ -46,7 +46,7 @@ output must receive a semantic content review before either pointer is treated a
 
 ## Critical conventions
 
-- **`basePath` is `/read`.** Every client-side `fetch`, share link, and asset URL must be prefixed with `process.env.NEXT_PUBLIC_BASE_PATH || ''` (see `lib/assets.ts` `withBasePath`). Forgetting this breaks links in production but works in some local cases.
+- **The library lives under `/read`, but it is NOT a Next `basePath`.** `middleware.ts` rewrites `/read/*` to the real app/public paths (and lowercases known book slugs); `next.config.ts` only sets `env.NEXT_PUBLIC_BASE_PATH='/read'`. So nothing adds the prefix automatically: every library URL — `next/link` hrefs, `router.push`, raw anchors, share links, client `fetch`es of `/api` and `/data` — must go through `withBasePath()` (`lib/assets.ts`). `/narrators`, `/scans` and `/bookmarks` are root-level routes with **no** prefix (middleware 308-redirects `/read/<tool>` to them).
 - **Import alias `@/*` maps to repo root** (e.g. `@/lib/api`, `@/components/...`).
 - **ESLint runs during `yarn build`.** `next.config.ts` sets `eslint.dirs: ['app', 'components', 'lib']` (no `ignoreDuringBuilds`), so the build fails on lint errors (warnings pass). `yarn lint` covers the same dirs.
 - **Build output goes to `.next`** (no `distDir` override; `build` is plain `next build`). `.next` is gitignored and not tracked.
@@ -66,7 +66,7 @@ Data lives in two places with a version pointer:
 The same dataset is read two different ways depending on server vs client:
 
 1. **Server-side: `lib/data/server-repository.ts`** — reads JSON off the filesystem with `fs.readFile` + an in-memory promise cache. Used by the API routes (`/api/search`, `/api/book-structure`, `/api/all-book-structures`).
-2. **Client-side: `lib/api.ts` (`thaqalaynApi`, `alKafiApi`, `uyunApi`, `bookApi`)** — fetches the same artifacts over HTTP from `/data/...`, also resolving the version via the manifest. Used directly by page components for hadith content.
+2. **Client-side: `lib/api.ts` (`thaqalaynApi`, `alKafiApi`, `bookApi`)** — fetches the same artifacts over HTTP from `/data/...`, also resolving the version via the manifest, with an in-memory + IndexedDB cache. `thaqalaynApi.peekBookHadiths` reads an already-loaded volume synchronously so reading pages render cached content without a spinner flash.
 
 `lib/api.ts` exposes API-shaped types (`Hadith`, `BookInfo`, `QueryResponse`) that the whole UI consumes — it is the compatibility surface left over from the migration off a live API.
 
@@ -76,18 +76,19 @@ Chapter/category structure (small) is fetched through API routes and cached clie
 
 ### Search (two-stage)
 
-1. **Server stage** — `app/api/search/route.ts` branches on `isArabicQuery`. Arabic matches against normalized text (`normalizeArabic`, diacritic-insensitive); English uses `flexibleEnglishMatch` (stemming + Islamic-term synonyms). Both ultimately call `searchLocalHadiths` in the server repo against the search shards. Scope is narrowed with `?book=id1,id2`.
+1. **Server stage** — `app/api/search/route.ts` branches on `isArabicQuery`. Arabic matches against normalized text (`normalizeArabic`, diacritic-insensitive); English goes through `matchesSearchMode` (the flexible mode adds stemming + Islamic-term synonyms). Both ultimately call `searchLocalHadiths` in the server repo against the search shards. Scope is narrowed with `?book=id1,id2`.
 2. **Client stage** — `components/SearchInterface.tsx` re-filters the returned results: grading filters, per-book/volume scoping, and three optional match modes (Flexible / Exact Words / Exact Phrase), plus highlighting via `getHighlightSegments`.
 
 All search/Arabic-normalization logic lives in `lib/search-utils.ts`.
 
 ### Routing & book identity
 
-Routes live under `app/` with the `/read` basePath. Book browsing has multiple trees:
+Routes live under `app/` and are served under `/read` (see the middleware note above). Book browsing has two trees:
 
 - `app/[bookSlug]/...` — the **canonical generic** route for any book (page, `/chapter/...`, `/hadith/...`, `/volume/.../chapter/...`).
 - `app/al-kafi/...` — Al-Kāfi-specific route (Al-Kāfi is linked here, not via `[bookSlug]`).
-- `app/uyun-akhbar-al-rida/hadith/...` — Uyun-specific hadith route.
+
+The chapter and hadith pages in both trees are thin wrappers around `components/reader/BookRoutes.tsx`, which resolves the URL (`lib/reader-params.ts`) and renders the shared `ChapterReader` / `HadithReader`.
 
 `lib/books-config.ts` is the source of truth for book identity: multi- vs single-volume config, URL-slug ↔ bookId mapping (`getBookUrlSlug` / `getBookIdFromUrlSlug`), and `SEARCHABLE_BOOKS` (the global search scope selector). `middleware.ts` 301-redirects known book slugs to lowercase. `lib/books.ts` holds display metadata (titles, authors, cover images) for the homepage grid, matched to bookIds by normalized-name fuzzy matching.
 
@@ -98,8 +99,8 @@ Composed in `components/ClientProviders.tsx`:
 - `lib/settings-context.tsx` — theme (forced dark), Arabic/English font size & family; drives CSS custom properties (`--hadith-arabic-font-size`, etc.); persisted with quota handling.
 - `lib/bookmarks-context.tsx` — bookmarks (capped at 1000), notes, import/dedup; persisted.
 - `lib/navigation-context.tsx` — scroll position + search state restore across navigation (in-memory only).
-- `lib/chapter-context.tsx` — current chapter info for hadith pages.
+- `lib/chapter-context.tsx` — the current reading page's volume and chapter title, for the TopBar breadcrumb.
 
 ### Display nuances
 
-`components/HadithCard.tsx` is the core rendering unit (used in search, chapters, bookmarks). It strips the sanad (chain) from the matn, detects Arabic overflow for read-more, builds per-hadith share/source URLs (`getHadithUrl` / `getChapterUrl` use `books-config` to pick the right route tree), and renders grading badges with scholarly tooltips. Note `getChapterUrl` returns an unprefixed path, so raw `<a href>` uses must wrap it in `withBasePath` (Next only auto-applies basePath to `next/link` / navigation, not raw anchors).
+`components/HadithCard.tsx` is the core rendering unit (used in search, chapters, bookmarks). It strips the sanad (chain) from the matn, detects Arabic overflow for read-more, builds per-hadith share/source URLs (`getHadithUrl` / `getChapterUrl` use `books-config` to pick the right route tree), and renders grading badges with scholarly tooltips. Note `getHadithUrl` / `getChapterUrl` return unprefixed paths, so every use — `next/link` included — must wrap them in `withBasePath`.

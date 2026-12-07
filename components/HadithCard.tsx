@@ -51,6 +51,8 @@ interface HadithCardProps {
   hadith: Hadith
   className?: string
   showViewChapter?: boolean
+  /** Off on the hadith's own page, where it would just reopen the same page. */
+  showOpenInNewTab?: boolean
   showNotesToggle?: boolean
   notesVisible?: boolean
   onToggleNotes?: () => void
@@ -108,6 +110,11 @@ function removeChainFromMatn(matn: string, chain: string): string {
   return cleanMatn
 }
 
+/** Shareable absolute URL of a hadith's own page. */
+function absoluteHadithUrl(hadith: Hadith): string {
+  return `${window.location.origin}${withBasePath(getHadithUrl(hadith))}`
+}
+
 // ── Grading badge color mapping ──
 
 function gradingVariant(grading: string): 'sahih' | 'hasan' | 'daif' | 'secondary' {
@@ -118,6 +125,15 @@ function gradingVariant(grading: string): 'sahih' | 'hasan' | 'daif' | 'secondar
   if (g.includes('hasan') || g.includes('حسن') || g.includes('good')) return 'hasan'
   if (g.includes('daif') || g.includes('ضعيف') || g.includes('weak')) return 'daif'
   return 'secondary'
+}
+
+// What each grading does (and doesn't) say, shown in the badge tooltip.
+const GRADING_NOTES: Record<ReturnType<typeof gradingVariant>, string> = {
+  sahih: 'Strong chain. Does not guarantee full authenticity. Further investigation required.',
+  hasan:
+    'Good chain. May be authentic, but does not guarantee full authenticity. Further investigation required.',
+  daif: 'Weak chain. Does not necessarily mean the hadith is inauthentic. Further investigation required.',
+  secondary: "Chain requires further investigation. Does not determine the hadith's authenticity.",
 }
 
 // ── Grading Interactive Component ──
@@ -144,7 +160,7 @@ function GradingBadge({
             setIsOpen((prev) => !prev)
           }}
           onBlur={() => setIsOpen(false)}
-          className="py-1 transition-transform hover:scale-[1.02] focus:outline-none active:scale-[0.98]"
+          className="rounded-md py-1 transition-transform hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:scale-[0.98]"
         >
           <Badge variant={gradingVariant(grading)} className="cursor-pointer text-[11px] shadow-sm">
             {author}: {grading}
@@ -162,6 +178,7 @@ const HadithCard = ({
   hadith,
   className,
   showViewChapter = false,
+  showOpenInNewTab = true,
   showNotesToggle = false,
   notesVisible = false,
   onToggleNotes,
@@ -188,13 +205,7 @@ const HadithCard = ({
 
   useEffect(() => {
     setExpanded(settings.alwaysShowFullHadith)
-  }, [settings.alwaysShowFullHadith])
-
-  useEffect(() => {
     setArabicExpanded(settings.alwaysShowFullHadith)
-  }, [settings.alwaysShowFullHadith])
-
-  useEffect(() => {
     setSanadExpanded(settings.alwaysShowFullHadith)
   }, [settings.alwaysShowFullHadith])
 
@@ -315,7 +326,7 @@ const HadithCard = ({
   }, [hadith])
 
   const handleCopyLink = useCallback(async () => {
-    const url = `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ''}${getHadithUrl(hadith)}`
+    const url = absoluteHadithUrl(hadith)
     await copyWithFeedback(url, 'Link copied')
   }, [hadith, copyWithFeedback])
 
@@ -324,7 +335,7 @@ const HadithCard = ({
   }, [buildSourceLine, copyWithFeedback])
 
   const handleCopyBoth = useCallback(async () => {
-    const url = `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ''}${getHadithUrl(hadith)}`
+    const url = absoluteHadithUrl(hadith)
     await copyWithFeedback(`${buildSourceLine()}\n${url}`, 'Copied')
   }, [hadith, buildSourceLine, copyWithFeedback])
 
@@ -343,11 +354,7 @@ const HadithCard = ({
   )
 
   const handleOpenNewTab = useCallback(() => {
-    window.open(
-      `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ''}${getHadithUrl(hadith)}`,
-      '_blank',
-      'noopener',
-    )
+    window.open(absoluteHadithUrl(hadith), '_blank', 'noopener')
   }, [hadith])
 
   const handleBookmarkToggle = useCallback(() => {
@@ -360,37 +367,9 @@ const HadithCard = ({
 
   const chapterUrl = useMemo(() => getChapterUrl(hadith), [hadith])
 
-  // Grading tooltip content builder
-  const getGradingInfo = (grading: string) => {
-    const variant = gradingVariant(grading)
-    if (variant === 'sahih')
-      return {
-        number: '1',
-        color: 'text-emerald-400',
-        note: 'Strong chain. Does not guarantee full authenticity. Further investigation required.',
-      }
-    if (variant === 'hasan')
-      return {
-        number: '1',
-        color: 'text-emerald-400',
-        note: 'Good chain. May be authentic, but does not guarantee full authenticity. Further investigation required.',
-      }
-    if (variant === 'daif')
-      return {
-        number: '2',
-        color: 'text-red-400',
-        note: 'Weak chain. Does not necessarily mean the hadith is inauthentic. Further investigation required.',
-      }
-    return {
-      number: '3',
-      color: 'text-foreground-muted',
-      note: "Chain requires further investigation. Does not determine the hadith's authenticity.",
-    }
-  }
-
   const gradingTooltipContent = (data: typeof gradingData.majlisi, grading?: string) => {
     if (!data) return null
-    const info = grading ? getGradingInfo(grading) : null
+    const note = grading ? GRADING_NOTES[gradingVariant(grading)] : null
     return (
       <div className="max-w-[200px] space-y-1.5 text-xs">
         <p className="font-medium">
@@ -407,9 +386,9 @@ const HadithCard = ({
         {data.reference_en && (
           <p className="border-t border-border pt-1 text-foreground-muted">{data.reference_en}</p>
         )}
-        {info && (
+        {note && (
           <p className="border-t border-border pt-1.5 italic leading-snug text-foreground-muted">
-            {info.note}
+            {note}
           </p>
         )}
       </div>
@@ -535,20 +514,22 @@ const HadithCard = ({
           </Tooltip>
         )}
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 sm:h-7 sm:w-7"
-              onClick={handleOpenNewTab}
-              aria-label="Open hadith in new tab"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Open in new tab</TooltipContent>
-        </Tooltip>
+        {showOpenInNewTab && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 sm:h-7 sm:w-7"
+                onClick={handleOpenNewTab}
+                aria-label="Open hadith in new tab"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Open in new tab</TooltipContent>
+          </Tooltip>
+        )}
       </div>
 
       {/* ── Content ── */}

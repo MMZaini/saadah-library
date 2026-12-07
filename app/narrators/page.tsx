@@ -5,6 +5,7 @@ import { UserSearch } from 'lucide-react'
 import NarratorDetail from '@/components/narrators/NarratorDetail'
 import NarratorResults from '@/components/narrators/NarratorResults'
 import { useNarratorSearch } from '@/lib/use-narrator-search'
+import { useDocumentTitle } from '@/lib/use-document-title'
 
 // Starting points shown before the first search; each one returns results.
 const EXAMPLE_QUERIES = ['زرارة بن أعين', 'محمد بن مسلم', 'أبو بصير', 'Zurarah', 'Aban b. Taghlib']
@@ -20,6 +21,7 @@ export default function NarratorsPage() {
     total,
     metadata,
     error,
+    retry,
     detailError,
     tooShort,
     isSearching,
@@ -27,6 +29,7 @@ export default function NarratorsPage() {
     selectNarrator,
     clear,
   } = useNarratorSearch()
+  useDocumentTitle('Narrators')
   const detailRef = useRef<HTMLDivElement>(null)
   const hasQuery = query.trim().length > 0
 
@@ -47,11 +50,11 @@ export default function NarratorsPage() {
             Search al-Khoei’s Muʿjam Rijāl al-Ḥadīth by Arabic name or English transliteration.
           </p>
         </div>
-        {metadata && (
-          <p className="text-xs text-foreground-faint">
-            {metadata.counts.narrators.toLocaleString()} entries · {metadata.counts.volumes} volumes
-          </p>
-        )}
+        {/* Height is reserved so the counts don't shift the layout when they load. */}
+        <p className="min-h-4 text-xs text-foreground-faint">
+          {metadata &&
+            `${metadata.counts.narrators.toLocaleString()} entries · ${metadata.counts.volumes} volumes`}
+        </p>
       </div>
 
       {!ready ? null : !hasQuery ? (
@@ -91,6 +94,7 @@ export default function NarratorsPage() {
               tooShort={tooShort}
               onSelect={handleSelect}
               onClear={clear}
+              onRetry={retry}
             />
           </div>
 

@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
+  capCanvasScale,
   isPdfCancellation,
   scanViewerFitWidth,
   SCAN_VIEWER_MAX_FIT_WIDTH,
 } from '../../lib/scan-viewer'
+
+describe('scan canvas pixel cap', () => {
+  it('leaves canvases within the budget at the requested scale', () => {
+    expect(capCanvasScale(600, 800, 2, 4_000_000)).toBe(2)
+  })
+
+  it('scales oversized canvases down to exactly the budget', () => {
+    const scale = capCanvasScale(1000, 1400, 6, 4_000_000)
+    expect(scale).toBeLessThan(6)
+    expect(1000 * scale * (1400 * scale)).toBeCloseTo(4_000_000, 0)
+  })
+})
 
 describe('scan viewer fit width', () => {
   it('uses the measured content width as-is (padding is already excluded)', () => {

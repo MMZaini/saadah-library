@@ -126,10 +126,14 @@ interface DocEntry {
   taskPromise: Promise<PdfLoadingTask>
   doc: Promise<PDFDocumentProxy>
   used: number
+  /** Requests currently using this document; it is never destroyed while > 0. */
+  refs: number
 }
 
 // Keep a couple of parsed documents warm so adjacent-page requests (a narrator
 // range, a scan selection) don't re-fetch + re-parse the whole PDF each time.
+// The cap is soft: documents still in use are never evicted, so the cache can
+// briefly exceed it and shrinks back as requests finish.
 const MAX_DOCS = 3
 const docCache = new Map<string, DocEntry>()
 
@@ -138,14 +142,98 @@ const docCache = new Map<string, DocEntry>()
 const MAX_PAGE_CACHE = 48
 const pageCache = new Map<string, Buffer>()
 
-async function loadDocument(pdfUrl: string): Promise<PDFDocumentProxy> {
-  const cached = docCache.get(pdfUrl)
-  if (cached) {
-    cached.used = Date.now()
-    return cached.doc
-  }
+// Page decodes (a full-resolution scan bitmap + its canvas each) allowed at
+// once per instance; further requests wait their turn instead of all decoding
+// together and exhausting memory.
+const MAX_CONCURRENT_RENDERS = 2
+let activeRenders = 0
+const renderQueue: (() => void)[] = []
 
-  const taskPromise = (async () => {
+async function withRenderSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeRenders < MAX_CONCURRENT_RENDERS) {
+    activeRenders++
+  } else {
+    // The finishing render hands its slot straight over (activeRenders unchanged).
+    await new Promise<void>((resolve) => renderQueue.push(resolve))
+  }
+  try {
+    return await task()
+  } finally {
+    const next = renderQueue.shift()
+    if (next) next()
+    else activeRenders--
+  }
+}
+
+function destroyEntry(entry: DocEntry): void {
+  entry.taskPromise.then((task) => task.destroy()).catch(() => {})
+}
+
+/** Evicts least-recently-used idle documents while the cache is over budget. */
+function evictIdleDocuments(): void {
+  while (docCache.size > MAX_DOCS) {
+    let oldestKey: string | null = null
+    let oldest = Infinity
+    for (const [key, entry] of docCache) {
+      if (entry.refs === 0 && entry.used < oldest) {
+        oldest = entry.used
+        oldestKey = key
+      }
+    }
+    if (oldestKey === null) return // everything is in use; retried on release
+    const evicted = docCache.get(oldestKey)!
+    docCache.delete(oldestKey)
+    destroyEntry(evicted)
+  }
+}
+
+/** Takes a reference on the (possibly still loading) document; release it when done. */
+function acquireDocument(pdfUrl: string): DocEntry {
+  let entry = docCache.get(pdfUrl)
+  if (!entry) {
+    const taskPromise = startDocumentLoad(pdfUrl)
+    entry = { taskPromise, doc: taskPromise.then((task) => task.promise), used: 0, refs: 0 }
+    docCache.set(pdfUrl, entry)
+  }
+  entry.refs++
+  entry.used = Date.now()
+  return entry
+}
+
+function releaseDocument(entry: DocEntry): void {
+  entry.refs--
+  entry.used = Date.now()
+  evictIdleDocuments()
+}
+
+/** Runs `run` with the parsed document, which stays alive (unevicted) until it settles. */
+async function withDocument<T>(
+  pdfUrl: string,
+  run: (doc: PDFDocumentProxy) => Promise<T>,
+): Promise<T> {
+  // Synchronous, before any await, so no concurrent request can evict it first.
+  const entry = acquireDocument(pdfUrl)
+  try {
+    let doc: PDFDocumentProxy
+    try {
+      doc = await entry.doc
+    } catch (err) {
+      // Forget the failed load so the next request retries it — unless a newer
+      // entry already replaced it.
+      if (docCache.get(pdfUrl) === entry) {
+        docCache.delete(pdfUrl)
+        destroyEntry(entry)
+      }
+      throw err
+    }
+    return await run(doc)
+  } finally {
+    releaseDocument(entry)
+  }
+}
+
+function startDocumentLoad(pdfUrl: string): Promise<PdfLoadingTask> {
+  return (async () => {
     // `redirect: 'follow'` lets an apex→www production redirect resolve; the timeout
     // stops a stuck fetch from holding the function open until the platform kills it.
     const res = await fetch(pdfUrl, { redirect: 'follow', signal: AbortSignal.timeout(20000) })
@@ -162,33 +250,16 @@ async function loadDocument(pdfUrl: string): Promise<PDFDocumentProxy> {
       isOffscreenCanvasSupported: false,
     })
   })()
-  const docPromise = taskPromise.then((task) => task.promise)
+}
 
-  docCache.set(pdfUrl, { taskPromise, doc: docPromise, used: Date.now() })
-
-  // Evict the least-recently-used document if we are over budget.
-  if (docCache.size > MAX_DOCS) {
-    let oldestKey: string | null = null
-    let oldest = Infinity
-    for (const [key, entry] of docCache) {
-      if (entry.used < oldest) {
-        oldest = entry.used
-        oldestKey = key
-      }
-    }
-    if (oldestKey && oldestKey !== pdfUrl) {
-      const evicted = docCache.get(oldestKey)
-      docCache.delete(oldestKey)
-      evicted?.taskPromise.then((task) => task.destroy()).catch(() => {})
-    }
+function getCachedPage(cacheKey: string): Buffer | undefined {
+  const hit = pageCache.get(cacheKey)
+  if (hit) {
+    // Refresh LRU position.
+    pageCache.delete(cacheKey)
+    pageCache.set(cacheKey, hit)
   }
-
-  try {
-    return await docPromise
-  } catch (err) {
-    docCache.delete(pdfUrl)
-    throw err
-  }
+  return hit
 }
 
 export async function rasterizePageToWebp({
@@ -197,38 +268,41 @@ export async function rasterizePageToWebp({
   width,
 }: RasterizeOptions): Promise<Buffer> {
   const cacheKey = `${pdfUrl}|${page}|${width}`
-  const hit = pageCache.get(cacheKey)
-  if (hit) {
-    // Refresh LRU position.
-    pageCache.delete(cacheKey)
-    pageCache.set(cacheKey, hit)
-    return hit
-  }
+  const hit = getCachedPage(cacheKey)
+  if (hit) return hit
 
-  const doc = await loadDocument(pdfUrl)
-  const pageNum = Math.max(1, Math.floor(page))
-  if (pageNum > doc.numPages) throw new ScanPageNotFoundError(pageNum, doc.numPages)
-  const pdfPage = await doc.getPage(pageNum)
-  try {
-    const base = pdfPage.getViewport({ scale: 1 })
-    const scale = width / base.width
-    const viewport = pdfPage.getViewport({ scale })
-    const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
-    const ctx = canvas.getContext('2d')
-    // Pre-fill white so transparent scan margins never export black.
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    // @napi-rs/canvas is API-compatible with the browser canvas pdf.js expects.
-    await pdfPage.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport }).promise
-    const webp = await canvas.encode('webp', 82)
+  return withDocument(pdfUrl, async (doc) => {
+    const pageNum = Math.max(1, Math.floor(page))
+    if (pageNum > doc.numPages) throw new ScanPageNotFoundError(pageNum, doc.numPages)
 
-    pageCache.set(cacheKey, webp)
-    if (pageCache.size > MAX_PAGE_CACHE) {
-      const oldest = pageCache.keys().next().value
-      if (oldest !== undefined) pageCache.delete(oldest)
-    }
-    return webp
-  } finally {
-    pdfPage.cleanup()
-  }
+    return withRenderSlot(async () => {
+      // Another request may have rendered this page while we waited for a slot.
+      const rendered = getCachedPage(cacheKey)
+      if (rendered) return rendered
+
+      const pdfPage = await doc.getPage(pageNum)
+      try {
+        const base = pdfPage.getViewport({ scale: 1 })
+        const scale = width / base.width
+        const viewport = pdfPage.getViewport({ scale })
+        const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
+        const ctx = canvas.getContext('2d')
+        // Pre-fill white so transparent scan margins never export black.
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        // @napi-rs/canvas is API-compatible with the browser canvas pdf.js expects.
+        await pdfPage.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport }).promise
+        const webp = await canvas.encode('webp', 82)
+
+        pageCache.set(cacheKey, webp)
+        if (pageCache.size > MAX_PAGE_CACHE) {
+          const oldest = pageCache.keys().next().value
+          if (oldest !== undefined) pageCache.delete(oldest)
+        }
+        return webp
+      } finally {
+        pdfPage.cleanup()
+      }
+    })
+  })
 }

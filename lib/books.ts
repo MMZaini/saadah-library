@@ -1,3 +1,5 @@
+import { getBookConfig } from './books-config'
+
 export type Book = {
   id: number
   title: string
@@ -171,13 +173,30 @@ export const BOOK_ID_BY_NUMERIC_ID: Record<number, string> = {
   21: 'Kamal-al-Din-wa-Tamam-al-Nima-Saduq',
 }
 
-const coverByBookId: Record<string, string> = Object.fromEntries(
-  books
-    .map((b) => [BOOK_ID_BY_NUMERIC_ID[b.id], b.image] as const)
-    .filter(([bookId]) => Boolean(bookId)),
+const bookByDatasetId: Record<string, Book> = Object.fromEntries(
+  books.map((b) => [BOOK_ID_BY_NUMERIC_ID[b.id], b] as const).filter(([bookId]) => Boolean(bookId)),
 )
+
+/**
+ * Homepage metadata for a dataset bookId, matched by id — never by fuzzy
+ * title, since titles repeat ("Al-Amālī", "Kitāb al-Ghayba"). A volume id of a
+ * multi-volume work resolves through the work's config.
+ */
+export function getBookForBookId(bookId: string): Book | undefined {
+  if (!bookId) return undefined
+  if (Object.prototype.hasOwnProperty.call(bookByDatasetId, bookId)) return bookByDatasetId[bookId]
+
+  const config = getBookConfig(bookId)
+  if (!config) return undefined
+  for (const candidate of [config.bookId, ...(config.volumes ?? [])]) {
+    if (Object.prototype.hasOwnProperty.call(bookByDatasetId, candidate)) {
+      return bookByDatasetId[candidate]
+    }
+  }
+  return undefined
+}
 
 // Round cover image path for a dataset bookId, if one is known.
 export function getCoverForBookId(bookId: string): string | undefined {
-  return coverByBookId[bookId]
+  return getBookForBookId(bookId)?.image
 }

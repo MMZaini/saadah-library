@@ -48,6 +48,13 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
     }
   }
 
+  // Seed the draft from the current notes each time editing starts, so it never
+  // goes stale after the bookmark changes (e.g. an import).
+  const handleStartEditing = () => {
+    setNotesValue(bookmark.notes || '')
+    setIsEditingNotes(true)
+  }
+
   const handleSaveNotes = () => {
     updateBookmarkNotes(bookmark.bookId, bookmark.id, notesValue)
     setIsEditingNotes(false)
@@ -87,6 +94,7 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
             size="sm"
             onClick={() => removeBookmark(bookmark.bookId, bookmark.id)}
             title="Remove bookmark"
+            aria-label="Remove bookmark"
             className="text-bookmark hover:text-bookmark"
           >
             <Bookmark className="h-3.5 w-3.5 fill-current" />
@@ -96,6 +104,9 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
               variant={showArabic ? 'default' : 'outline'}
               size="sm"
               onClick={() => setShowArabic(!showArabic)}
+              title="Show Arabic text"
+              aria-label="Show Arabic text"
+              aria-pressed={showArabic}
             >
               <Languages className="h-3.5 w-3.5" />
             </Button>
@@ -115,10 +126,7 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
           </div>
         </div>
       ) : (
-        <div
-          className="font-mono text-sm leading-relaxed text-foreground"
-          style={{ fontSize: `${settings.englishFontSize}%` }}
-        >
+        <div className="hadith-english-text leading-relaxed text-foreground">
           {stripEnglishFootnoteMarkers(bookmark.preview)}
         </div>
       )}
@@ -132,7 +140,8 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
           </span>
           {!isEditingNotes && (
             <button
-              onClick={() => setIsEditingNotes(true)}
+              type="button"
+              onClick={handleStartEditing}
               className="text-xs text-accent transition-colors hover:underline"
             >
               {bookmark.notes ? 'Edit' : 'Add Note'}
@@ -145,7 +154,7 @@ export default function BookmarkCard({ bookmark, className }: BookmarkCardProps)
             <textarea
               value={notesValue}
               onChange={(e) => setNotesValue(e.target.value)}
-              className="w-full resize-none rounded-md border border-border bg-surface-1 p-2 text-sm text-foreground placeholder:text-foreground-faint focus:border-zinc-600 focus:outline-none focus:ring-1 focus:ring-zinc-600"
+              className="w-full resize-none rounded-md border border-border bg-surface-1 p-2 text-sm text-foreground placeholder:text-foreground-faint focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
               rows={3}
               placeholder="Add your personal notes about this hadith…"
               autoFocus

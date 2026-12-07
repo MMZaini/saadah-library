@@ -7,8 +7,11 @@ import { ArrowLeft, UserSearch } from 'lucide-react'
 import NarratorDetail from '@/components/narrators/NarratorDetail'
 import { Button } from '@/components/ui/button'
 import { usePageSearch } from '@/lib/search-context'
+import { claimNarratorSearchOrigin, useNarratorSearchBackLink } from '@/lib/use-narrator-search'
 import { cleanNarratorName } from '@/lib/data/rijal-display'
 import type { NarratorEntry } from '@/lib/data/rijal-types'
+import { withBasePath } from '@/lib/assets'
+import { useDocumentTitle } from '@/lib/use-document-title'
 
 type LoadStatus = 'loading' | 'ready' | 'notfound' | 'error'
 
@@ -23,6 +26,13 @@ export default function NarratorEntryPage() {
 
   const [narrator, setNarrator] = useState<NarratorEntry | null>(null)
   const [status, setStatus] = useState<LoadStatus>('loading')
+  const backToSearch = useNarratorSearchBackLink()
+
+  // Remember that this entry was opened from the narrators search, so "Back to
+  // search" can step back in history instead of pushing a new /narrators entry.
+  useEffect(() => {
+    if (id) claimNarratorSearchOrigin(id)
+  }, [id])
 
   useEffect(() => {
     if (!id) return
@@ -32,7 +42,7 @@ export default function NarratorEntryPage() {
 
     async function load() {
       try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/narrators/${id}`)
+        const res = await fetch(withBasePath(`/api/narrators/${encodeURIComponent(id)}`))
         if (res.status === 404) {
           if (!cancelled) setStatus('notfound')
           return
@@ -53,13 +63,15 @@ export default function NarratorEntryPage() {
     }
   }, [id])
 
-  // Give the new tab a meaningful title, and publish the name to the TopBar
+  // Give the tab a meaningful title, and publish the name to the TopBar
   // breadcrumb (which shows it instead of a generic "Entry").
+  const narratorName = narrator ? cleanNarratorName(narrator.primaryName) : null
+  useDocumentTitle(narratorName ? `${narratorName} · Narrators` : null)
   useEffect(() => {
-    const name = narrator ? cleanNarratorName(narrator.primaryName) : null
-    if (name) document.title = `${name} · Narrators`
-    window.dispatchEvent(new CustomEvent('narratorTitleChange', { detail: { title: name } }))
-  }, [narrator])
+    window.dispatchEvent(
+      new CustomEvent('narratorTitleChange', { detail: { title: narratorName } }),
+    )
+  }, [narratorName])
 
   useEffect(() => {
     return () => {
@@ -71,7 +83,7 @@ export default function NarratorEntryPage() {
     <section className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-4">
         <Button variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5" asChild>
-          <Link href="/narrators">
+          <Link href={backToSearch.href} onClick={backToSearch.onClick}>
             <ArrowLeft className="h-4 w-4" />
             Back to search
           </Link>
@@ -90,7 +102,9 @@ export default function NarratorEntryPage() {
               : 'Something went wrong loading this entry. Please try again.'}
           </p>
           <Button variant="outline" size="sm" className="mt-4" asChild>
-            <Link href="/narrators">Go to narrator search</Link>
+            <Link href={backToSearch.href} onClick={backToSearch.onClick}>
+              Go to narrator search
+            </Link>
           </Button>
         </div>
       ) : (

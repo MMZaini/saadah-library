@@ -7,6 +7,14 @@ import { useSearch } from '@/lib/search-context'
 import { useNavigation } from '@/lib/navigation-context'
 import { saveSearchToHistory } from '@/lib/use-search-shortcuts'
 import type { SearchMode } from '@/lib/search-utils'
+import { withBasePath } from '@/lib/assets'
+
+/** Shorter queries are never sent: a 1-character scan of the corpus is slow and
+ * never useful. Keep in step with app/api/search/route.ts. */
+export const MIN_SEARCH_QUERY_LENGTH = 2
+
+/** Whether a typed query is long enough to search (and so to replace a page's browse view). */
+export const isSearchableQuery = (query: string) => query.trim().length >= MIN_SEARCH_QUERY_LENGTH
 
 interface UseServerSearchOptions {
   /** Placeholder shown in the TopBar field. */
@@ -168,10 +176,9 @@ export function useServerSearch({
             if (criteria.gradings.length > 0) params.set('grading', criteria.gradings.join(','))
           }
 
-          const res = await fetch(
-            `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/search?${params.toString()}`,
-            { signal: controller.signal },
-          )
+          const res = await fetch(withBasePath(`/api/search?${params.toString()}`), {
+            signal: controller.signal,
+          })
           const data = await res.json()
           if (!res.ok || data.error) throw new Error(data.error || 'Search failed')
           if (requestSeq !== requestSeqRef.current) return
@@ -202,16 +209,22 @@ export function useServerSearch({
   )
 
   // Cancel a pending debounced search (and any in-flight request) on unmount.
+  // The global spinner flag outlives this component, so reset it here too; the
+  // seq bump keeps a late response from touching the URL or history of the
+  // page the user has moved to.
   useEffect(
     () => () => {
       runSearch.cancel()
       abortInFlight()
+      requestSeqRef.current += 1
+      setIsSearching(false)
     },
-    [runSearch, abortInFlight],
+    [runSearch, abortInFlight, setIsSearching],
   )
 
   // Re-run whenever the query or the book scope changes.
   const trimmedQuery = query.trim()
+  const queryTooShort = trimmedQuery.length > 0 && trimmedQuery.length < MIN_SEARCH_QUERY_LENGTH
   const activeGradings = filterCriteria.gradings.filter(Boolean)
   const activeSearchModes = filterCriteria.searchModes.filter(Boolean)
   const filterOnlyKey =
@@ -223,10 +236,13 @@ export function useServerSearch({
   useEffect(() => {
     const hasFilterOnlyCriteria = filterCriteria.hasBookScope || activeGradings.length > 0
 
-    if (!trimmedQuery && (!filtersOpen || !hasFilterOnlyCriteria)) {
-      runSearch.cancel()
-      abortInFlight()
-      requestSeqRef.current += 1
+    // Whatever was scheduled or in flight answers an older query/scope; make
+    // sure its response can never be applied, saved or synced to the URL.
+    runSearch.cancel()
+    abortInFlight()
+    requestSeqRef.current += 1
+
+    if (queryTooShort || (!trimmedQuery && (!filtersOpen || !hasFilterOnlyCriteria))) {
       setResultsQuery('')
       setResults([])
       setTotalMatches(0)
@@ -240,7 +256,7 @@ export function useServerSearch({
     setIsSearching(true)
     runSearch(trimmedQuery)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, bookParam, filterOnlyKey, searchModeKey])
+  }, [trimmedQuery, bookParam, filterOnlyKey, searchModeKey])
 
   const clear = useCallback(() => {
     runSearch.cancel()
@@ -259,7 +275,7 @@ export function useServerSearch({
     saveSearchState(null)
   }, [runSearch, abortInFlight, setFiltersOpen, setQuery, setIsSearching, saveSearchState])
 
-  const isPending = trimmedQuery.length > 0 && trimmedQuery !== resultsQuery
+  const isPending = trimmedQuery.length >= MIN_SEARCH_QUERY_LENGTH && trimmedQuery !== resultsQuery
 
   return {
     query,

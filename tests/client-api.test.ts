@@ -108,17 +108,25 @@ describe('dataset version resolution', () => {
     expect(urls).toContain('/data/thaqalayn/v-test/runtime/books.json')
   })
 
-  it('falls back to current/runtime when the manifest cannot be loaded', async () => {
-    const fetchMock = installFetch({
-      '/data/thaqalayn/current/runtime/books.json': [makeBook('Book-A', 1, 10)],
+  it('fails without memoizing when the manifest cannot be loaded, so a retry can succeed', async () => {
+    let manifestUp = false
+    const mock = vi.fn(async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes(MANIFEST_URL)) {
+        return manifestUp ? jsonResponse({ version: 'v-test' }) : jsonResponse(null, false, 503)
+      }
+      if (url.includes('/data/thaqalayn/v-test/runtime/books.json')) {
+        return jsonResponse([makeBook('Book-A', 1, 10)])
+      }
+      return jsonResponse(null, false, 404)
     })
+    vi.stubGlobal('fetch', mock)
 
     const { thaqalaynApi } = await freshApi()
-    const books = await thaqalaynApi.getAllBooks()
+    await expect(thaqalaynApi.getAllBooks()).rejects.toThrow('manifest')
 
-    expect(books).toHaveLength(1)
-    const urls = fetchMock.mock.calls.map((call) => String(call[0]))
-    expect(urls).toContain('/data/thaqalayn/current/runtime/books.json')
+    manifestUp = true
+    await expect(thaqalaynApi.getAllBooks()).resolves.toHaveLength(1)
   })
 
   it('prefixes runtime URLs with NEXT_PUBLIC_BASE_PATH', async () => {
@@ -240,108 +248,40 @@ describe('hadith lookup', () => {
   })
 })
 
-describe('client-side search', () => {
-  it('filters a volume by exact phrase (English and Arabic)', async () => {
-    installFetch({
-      [MANIFEST_URL]: { version: 'v-test' },
-      '/volumes/Book-A.json': [
-        makeHadith({ id: 1, englishText: 'When Allah created the intellect' }),
-        makeHadith({ id: 2, englishText: 'A narration about patience' }),
-        makeHadith({ id: 3, englishText: '', arabicText: 'إن الصلاة عمود الدين' }),
-      ],
-    })
-
-    const { thaqalaynApi } = await freshApi()
-
-    const english = await thaqalaynApi.searchBook('Book-A', 'created the intellect')
-    expect(english.results.map((hadith) => hadith.id)).toEqual([1])
-    expect(english.total).toBe(1)
-
-    const arabic = await thaqalaynApi.searchBook('Book-A', 'الصلاة')
-    expect(arabic.results.map((hadith) => hadith.id)).toEqual([3])
-  })
-
-  it('returns everything for a blank query', async () => {
-    installFetch({
-      [MANIFEST_URL]: { version: 'v-test' },
-      '/volumes/Book-A.json': [makeHadith({ id: 1 }), makeHadith({ id: 2 })],
-    })
-
-    const { thaqalaynApi } = await freshApi()
-    const response = await thaqalaynApi.searchBook('Book-A', '   ')
-    expect(response.total).toBe(2)
-  })
-})
-
 describe('volume-scoped helpers', () => {
-  it('rejects out-of-range Al-Kāfi and Uyun volume numbers', async () => {
+  it('rejects out-of-range Al-Kāfi volume numbers', async () => {
     installFetch({ [MANIFEST_URL]: { version: 'v-test' } })
-    const { alKafiApi, uyunApi } = await freshApi()
+    const { alKafiApi } = await freshApi()
 
     expect(alKafiApi.getAlKafiVolumes()).toHaveLength(8)
-    expect(uyunApi.getUyunVolumes()).toHaveLength(2)
     await expect(alKafiApi.getVolumeHadiths(0)).rejects.toThrow('between 1 and 8')
     await expect(alKafiApi.getVolumeHadiths(9)).rejects.toThrow('between 1 and 8')
-    await expect(uyunApi.getVolumeHadiths(3)).rejects.toThrow('between 1 and 2')
   })
 })
 
-describe('chapter structure building', () => {
-  it('groups hadiths by category and chapter, sorting chapters by id', async () => {
-    installFetch({
-      [MANIFEST_URL]: { version: 'v-test' },
-      '/volumes/Book-A.json': [
-        makeHadith({
-          id: 1,
-          category: 'Faith',
-          categoryId: '1',
-          chapter: 'B',
-          chapterInCategoryId: 2,
-        }),
-        makeHadith({
-          id: 2,
-          category: 'Faith',
-          categoryId: '1',
-          chapter: 'A',
-          chapterInCategoryId: 1,
-        }),
-        makeHadith({
-          id: 3,
-          category: 'Faith',
-          categoryId: '1',
-          chapter: 'A',
-          chapterInCategoryId: 1,
-        }),
-        makeHadith({
-          id: 4,
-          category: 'Deeds',
-          categoryId: '2',
-          chapter: 'C',
-          chapterInCategoryId: 1,
-        }),
-      ],
-    })
+describe('chapter selection and cached reads', () => {
+  it('peeks a volume synchronously only after it has finished loading', async () => {
+    const volume = [makeHadith({ id: 1, bookId: 'Book-A' })]
+    installFetch({ [MANIFEST_URL]: { version: 'v-test' }, '/volumes/Book-A.json': volume })
 
-    const { bookApi } = await freshApi()
-    const structure = await bookApi.getBookChapterStructure('Book-A')
+    const { thaqalaynApi } = await freshApi()
+    expect(thaqalaynApi.peekBookHadiths('Book-A')).toBeUndefined()
 
-    expect(Object.keys(structure).sort()).toEqual(['Deeds', 'Faith'])
-    expect(Object.keys(structure['Faith'].chapters)).toEqual(['A', 'B'])
-    expect(structure['Faith'].chapters['A'].hadiths).toHaveLength(2)
-    expect(structure['Deeds'].categoryId).toBe('2')
+    const loaded = await thaqalaynApi.getBookHadiths('Book-A')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(thaqalaynApi.peekBookHadiths('Book-A')).toBe(loaded)
+    expect(thaqalaynApi.peekBookHadiths('Book-B')).toBeUndefined()
   })
 
-  it('buckets hadiths with missing category/chapter under fallback keys', async () => {
-    installFetch({
-      [MANIFEST_URL]: { version: 'v-test' },
-      '/volumes/Book-A.json': [makeHadith({ id: 1, category: '', chapter: '' })],
-    })
-
-    const { bookApi } = await freshApi()
-    const structure = await bookApi.getBookChapterStructure('Book-A')
-
-    expect(structure['Uncategorized']).toBeDefined()
-    expect(structure['Uncategorized'].chapters['No Chapter'].hadiths).toHaveLength(1)
+  it('returns a chapter in id order', async () => {
+    const { selectChapterHadiths } = await freshApi()
+    const hadiths = [
+      makeHadith({ id: 9, categoryId: '1', chapterInCategoryId: 0 }),
+      makeHadith({ id: 3, categoryId: '1', chapterInCategoryId: 0 }),
+      makeHadith({ id: 5, categoryId: '1', chapterInCategoryId: 1 }),
+      makeHadith({ id: 4, categoryId: '2', chapterInCategoryId: 0 }),
+    ]
+    expect(selectChapterHadiths(hadiths, '1', 0).map((hadith) => hadith.id)).toEqual([3, 9])
   })
 
   it('filters chapter hadiths by category and chapter id', async () => {

@@ -38,8 +38,9 @@ async function sha256(filePath) {
 // an accidental edit of any served artifact fails CI instead of shipping.
 //
 // (Deliberately compares against the release files, not manifest.checksums — the
-// recorded checksums are stale for the search shards, which were regenerated
-// in-place after the manifest was stamped.)
+// recorded checksums are stale for the search shards and structures, which were
+// regenerated in-place from the release's own volumes after the manifest was
+// stamped.)
 // NOTE: this deliberately keys everything off the PUBLIC current manifest, not
 // data/thaqalayn/current.json — the data-update workflow repoints that pointer
 // at an unblessed candidate release while public/ stays on the blessed version,

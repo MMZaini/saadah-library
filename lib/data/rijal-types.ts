@@ -1,3 +1,6 @@
+/** Shorter narrator queries match most of the index, so neither client nor API runs them. */
+export const MIN_NARRATOR_QUERY_LENGTH = 2
+
 export interface RijalManifest {
   schemaVersion: number
   version: string

@@ -58,10 +58,36 @@ describe('throttle', () => {
     throttled('second')
     expect(fn).toHaveBeenCalledTimes(1)
     expect(fn).toHaveBeenCalledWith('first')
+  })
+
+  it('fires a trailing call with the latest arguments after the window', () => {
+    const fn = vi.fn()
+    const throttled = throttle(fn, 100)
+
+    throttled('first')
+    throttled('second')
+    throttled('third')
+    expect(fn).toHaveBeenCalledTimes(1)
 
     vi.advanceTimersByTime(100)
-    throttled('third')
     expect(fn).toHaveBeenCalledTimes(2)
     expect(fn).toHaveBeenLastCalledWith('third')
+
+    // No further calls pending once the trailing call has run.
+    vi.advanceTimersByTime(500)
+    expect(fn).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not fire a trailing call when nothing was suppressed', () => {
+    const fn = vi.fn()
+    const throttled = throttle(fn, 100)
+
+    throttled('only')
+    vi.advanceTimersByTime(500)
+    expect(fn).toHaveBeenCalledTimes(1)
+
+    throttled('later')
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(fn).toHaveBeenLastCalledWith('later')
   })
 })

@@ -2,6 +2,17 @@
 
 import { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react'
 import { isQuotaExceededError } from './utils'
+import {
+  ARABIC_FONT_SCALE,
+  ENGLISH_FONT_FAMILIES,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_SIZE_STEP,
+  REDUCED_MOTION_QUERY,
+  SETTINGS_STORAGE_KEY,
+  SIDE_BY_SIDE_QUERY,
+  type EnglishFontFamily,
+} from './settings-bootstrap'
 
 // Check localStorage availability
 const isLocalStorageAvailable = () => {
@@ -20,7 +31,7 @@ type Settings = {
   theme: 'dark' | 'light'
   arabicFontSize: number // slider percentage (100 = default). Actual CSS = value × 1.485
   englishFontSize: number // percentage (100 = 100% = default)
-  englishFontFamily: 'inter' | 'merriweather'
+  englishFontFamily: EnglishFontFamily
   alwaysShowFullHadith: boolean // whether to show full hadith text by default
   defaultLanguage: 'english' | 'arabic' // which language to show on hadith open
   sideBySide: boolean // show Arabic and English together in two columns
@@ -49,6 +60,42 @@ const defaultSettings: Settings = {
   reduceMotion: false,
 }
 
+// Clamp to the slider's valid range and snap to its step; anything that isn't a
+// finite number falls back to the default.
+const sanitizeFontSize = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, value)) / FONT_SIZE_STEP) *
+      FONT_SIZE_STEP
+    : fallback
+
+// Only accept known keys with the right types — saved data is untrusted (old
+// versions, manual edits, other tabs) and must not be spread into state.
+const sanitizeSettings = (parsed: unknown, fallback: Settings): Settings => {
+  const raw: Record<string, unknown> =
+    parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+  const family = raw.englishFontFamily
+  return {
+    theme: 'dark', // Always force dark mode
+    arabicFontSize: sanitizeFontSize(raw.arabicFontSize, defaultSettings.arabicFontSize),
+    englishFontSize: sanitizeFontSize(raw.englishFontSize, defaultSettings.englishFontSize),
+    englishFontFamily:
+      typeof family === 'string' &&
+      Object.prototype.hasOwnProperty.call(ENGLISH_FONT_FAMILIES, family)
+        ? (family as EnglishFontFamily)
+        : defaultSettings.englishFontFamily,
+    alwaysShowFullHadith:
+      typeof raw.alwaysShowFullHadith === 'boolean'
+        ? raw.alwaysShowFullHadith
+        : fallback.alwaysShowFullHadith,
+    defaultLanguage:
+      raw.defaultLanguage === 'english' || raw.defaultLanguage === 'arabic'
+        ? raw.defaultLanguage
+        : fallback.defaultLanguage,
+    sideBySide: typeof raw.sideBySide === 'boolean' ? raw.sideBySide : fallback.sideBySide,
+    reduceMotion: typeof raw.reduceMotion === 'boolean' ? raw.reduceMotion : fallback.reduceMotion,
+  }
+}
+
 const SettingsContext = createContext<SettingsContextType | null>(null)
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
@@ -67,11 +114,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       ...defaultSettings,
       sideBySide:
         typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-          ? window.matchMedia('(min-width: 1024px)').matches
+          ? window.matchMedia(SIDE_BY_SIDE_QUERY).matches
           : defaultSettings.sideBySide,
       reduceMotion:
         typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-          ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? window.matchMedia(REDUCED_MOTION_QUERY).matches
           : defaultSettings.reduceMotion,
     }
 
@@ -82,32 +129,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const savedSettings = localStorage.getItem('siteSettings')
+      const savedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY)
       if (savedSettings) {
-        const parsed = JSON.parse(savedSettings)
-
-        // Merge with defaults to handle new settings that might not be in saved data
-        const mergedSettings = {
-          ...environmentDefaults,
-          ...parsed,
-          theme: 'dark', // Always force dark mode
-          // Clamp font sizes to valid 75-150 range (step 5)
-          arabicFontSize:
-            Math.round(
-              Math.min(150, Math.max(75, parsed.arabicFontSize ?? defaultSettings.arabicFontSize)) /
-                5,
-            ) * 5,
-          englishFontSize:
-            Math.round(
-              Math.min(
-                150,
-                Math.max(75, parsed.englishFontSize ?? defaultSettings.englishFontSize),
-              ) / 5,
-            ) * 5,
-          englishFontFamily: parsed.englishFontFamily ?? defaultSettings.englishFontFamily,
-        }
-
-        setSettings(mergedSettings)
+        setSettings(sanitizeSettings(JSON.parse(savedSettings), environmentDefaults))
       } else {
         setSettings(environmentDefaults)
       }
@@ -125,28 +149,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       root.classList.toggle('side-by-side', settings.sideBySide)
 
       // Set font size/family CSS custom properties
-      root.style.setProperty('--hadith-arabic-font-size', `${settings.arabicFontSize * 1.485}%`)
+      root.style.setProperty(
+        '--hadith-arabic-font-size',
+        `${settings.arabicFontSize * ARABIC_FONT_SCALE}%`,
+      )
       root.style.setProperty('--hadith-english-font-size', `${settings.englishFontSize}%`)
-
-      const getFontFamily = (font: Settings['englishFontFamily']) => {
-        switch (font) {
-          case 'merriweather':
-            return 'var(--font-merriweather), serif'
-          default:
-            return 'var(--font-inter), system-ui, sans-serif'
-        }
-      }
       root.style.setProperty(
         '--hadith-english-font-family',
-        getFontFamily(settings.englishFontFamily),
+        ENGLISH_FONT_FAMILIES[settings.englishFontFamily],
       )
-    } else {
-      // Set initial theme immediately on load to prevent flash
-      if (typeof document !== 'undefined') {
-        document.documentElement.setAttribute('data-theme', 'dark')
-        document.documentElement.setAttribute('data-motion', 'full')
-        document.documentElement.classList.toggle('side-by-side', settings.sideBySide)
-      }
+    } else if (typeof document !== 'undefined') {
+      // Pre-hydration: only pin the theme. The motion / side-by-side / font state
+      // has already been applied from localStorage by the inline bootstrap script
+      // in app/layout.tsx (see lib/settings-bootstrap.ts), so don't reset it here.
+      document.documentElement.setAttribute('data-theme', 'dark')
     }
   }, [
     settings.theme,
@@ -176,24 +192,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             if (updated.arabicFontSize !== undefined) {
               root.style.setProperty(
                 '--hadith-arabic-font-size',
-                `${updated.arabicFontSize * 1.485}%`,
+                `${updated.arabicFontSize * ARABIC_FONT_SCALE}%`,
               )
             }
             if (updated.englishFontSize !== undefined) {
               root.style.setProperty('--hadith-english-font-size', `${updated.englishFontSize}%`)
             }
             if (updated.englishFontFamily !== undefined) {
-              const getFontFamily = (font: Settings['englishFontFamily']) => {
-                switch (font) {
-                  case 'merriweather':
-                    return 'var(--font-merriweather), serif'
-                  default:
-                    return 'var(--font-inter), system-ui, sans-serif'
-                }
-              }
               root.style.setProperty(
                 '--hadith-english-font-family',
-                getFontFamily(updated.englishFontFamily),
+                ENGLISH_FONT_FAMILIES[updated.englishFontFamily],
               )
             }
             if (updated.reduceMotion !== undefined) {
@@ -210,13 +218,13 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         // Persist only when hydrated and localStorage is available
         if (isHydrated && isLocalStorageAvailable()) {
           try {
-            localStorage.setItem('siteSettings', JSON.stringify(updated))
+            localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated))
           } catch (error) {
             // Try to clear the stale entry if the quota is full
             if (isQuotaExceededError(error)) {
               try {
-                localStorage.removeItem('siteSettings')
-                localStorage.setItem('siteSettings', JSON.stringify(updated))
+                localStorage.removeItem(SETTINGS_STORAGE_KEY)
+                localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated))
               } catch {
                 // Silent fail
               }

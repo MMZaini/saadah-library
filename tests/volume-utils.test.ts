@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { getVolumeLabelForValue, makeVolumeOptions } from '../lib/volume-utils'
+import { getVolumeLabelForValue, makeVolumeOptions, parseVolumeValue } from '../lib/volume-utils'
+
+describe('parseVolumeValue', () => {
+  it('keeps numeric volumes numeric and ids as strings', () => {
+    expect(parseVolumeValue('all')).toBe('all')
+    expect(parseVolumeValue('5')).toBe(5)
+    expect(parseVolumeValue('Al-Tawhid-Saduq')).toBe('Al-Tawhid-Saduq')
+    expect(parseVolumeValue('')).toBe('')
+  })
+})
 
 describe('makeVolumeOptions', () => {
   it('defaults to a single Volume 1 option when no volumes are given', () => {

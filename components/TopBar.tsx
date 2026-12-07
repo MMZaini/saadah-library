@@ -5,9 +5,8 @@ import Link from 'next/link'
 import { usePathname, useParams } from 'next/navigation'
 import { LuNotebookPen } from 'react-icons/lu'
 import { Settings, ChevronRight, ArrowLeft, Bookmark, UserSearch } from 'lucide-react'
-import { getBookConfig, getBookIdFromUrlSlug } from '@/lib/books-config'
-import { books } from '@/lib/books'
 import { stripBasePath, withBasePath } from '@/lib/assets'
+import { resolveBookRoute } from '@/lib/reader-params'
 import { useSettings } from '@/lib/settings-context'
 import { useChapter } from '@/lib/chapter-context'
 import { useBookmarks } from '@/lib/bookmarks-context'
@@ -16,34 +15,6 @@ import { useSearch } from '@/lib/search-context'
 import { Button } from '@/components/ui/button'
 import SearchBar from '@/components/SearchBar'
 import TruncatedTooltip from '@/components/TruncatedTooltip'
-
-/** The dedicated Uyūn hadith route is a static segment, so it has no bookSlug param. */
-const UYUN_ROUTE_SLUG = 'uyun-akhbar-al-rida'
-
-const normalizeTitle = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[^a-z0-9]+/g, '')
-
-function findTitleFromBooksList(id: string): string | null {
-  const normId = normalizeTitle(id)
-  for (const b of books) {
-    const normTitle = normalizeTitle(b.title)
-    if (!normTitle) continue
-    if (normId.includes(normTitle) || normTitle.includes(normId)) return b.title
-  }
-  return null
-}
-
-function humanizeBookId(id: string): string {
-  return id
-    .replace(/-/g, ' ')
-    .replace(/\bvolume\b \d+/i, '')
-    .replace(/\bSaduq\b/i, '')
-    .trim()
-}
 
 /**
  * Pages that know a title the TopBar can't derive from the URL (the scan
@@ -92,24 +63,18 @@ export default function TopBar() {
   const scanSourceTitle = useBreadcrumbTitle('scanSourceChange', isScansPage)
   const narratorTitle = useBreadcrumbTitle('narratorTitleChange', isNarratorEntryPage)
 
-  const currentBookSlug =
-    (params.bookSlug as string | undefined) ??
-    (firstSegment === UYUN_ROUTE_SLUG ? UYUN_ROUTE_SLUG : null)
-  const currentBookId = currentBookSlug ? getBookIdFromUrlSlug(currentBookSlug) : null
-  const isBookRoute = isAlKafi || Boolean(currentBookSlug)
+  // Al-Kāfi is a static route segment, so it has no bookSlug param.
+  const currentBookSlug = isAlKafi ? 'al-kafi' : ((params.bookSlug as string | undefined) ?? null)
+  const currentBook = currentBookSlug ? resolveBookRoute(currentBookSlug) : null
+  const isBookRoute = Boolean(currentBookSlug)
 
   const isChapterPage = isBookRoute && pathname.includes('/chapter/')
   const isHadithPage = isBookRoute && pathname.includes('/hadith/')
   const isReadingPage = isChapterPage || isHadithPage
 
-  const bookTitle = isAlKafi
-    ? 'Al-Kāfi'
-    : currentBookId
-      ? findTitleFromBooksList(currentBookId) ||
-        getBookConfig(currentBookId)?.englishName ||
-        humanizeBookId(currentBookId)
-      : ''
-  const bookHref = withBasePath(isAlKafi ? '/al-kafi' : `/${currentBookSlug ?? ''}`)
+  // The same disambiguated name the book's own pages use ("Al-Amālī (Mufīd)").
+  const bookTitle = currentBook?.title ?? currentBookSlug?.replace(/-/g, ' ') ?? ''
+  const bookHref = withBasePath(currentBook?.path ?? `/${currentBookSlug ?? ''}`)
 
   const handleTitleClick = (e: React.MouseEvent) => {
     if (isHome) {
@@ -200,7 +165,7 @@ export default function TopBar() {
       )
     }
 
-    if (isAlKafi || currentBookId) {
+    if (isBookRoute) {
       return <TruncatedTooltip text={bookTitle} className="min-w-0 text-foreground" />
     }
 

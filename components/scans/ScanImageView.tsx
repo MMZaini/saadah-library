@@ -1,9 +1,15 @@
 'use client'
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2 } from 'lucide-react'
+import { pageDimensions, type PDFDocumentProxy } from '@/lib/pdf-engine'
 import { buildScanPageImageUrl, snapScanImageWidth } from '@/lib/scan-image'
 import type { Highlight } from '@/lib/scan-export'
-import { scanViewerFitWidth, SCAN_VIEWER_BASE_SCALE as DISPLAY_BASE_SCALE } from '@/lib/scan-viewer'
+import {
+  reportPdfRenderError,
+  scanViewerFitWidth,
+  SCAN_VIEWER_BASE_SCALE as DISPLAY_BASE_SCALE,
+} from '@/lib/scan-viewer'
 import type { ScanTool } from './PageCanvas'
 import { cn } from '@/lib/utils'
 import HighlightOverlay from './HighlightOverlay'
@@ -14,12 +20,17 @@ import HighlightOverlay from './HighlightOverlay'
 // from /api/scan-page. The highlight-overlay model is identical to PageCanvas so
 // the scan studio's highlight editing tools keep working on mobile.
 
-const FALLBACK_ASPECT = 1.45 // height/width before the image's real ratio is known
+const FALLBACK_ASPECT = 1.45 // height/width before the page's real ratio is known
 
 // Shared by every unannotated page so memoised pages stay put during a drag.
 const NO_HIGHLIGHTS: Highlight[] = []
 
 interface ScanImageViewProps {
+  /**
+   * The same PDF, if pdf.js has loaded it; only read for page sizes (nothing is
+   * decoded) so placeholders have the right height before each image arrives.
+   */
+  doc?: PDFDocumentProxy | null
   pdfPath: string
   pageNums: number[]
   activePage: number
@@ -36,6 +47,7 @@ interface ScanImageViewProps {
 }
 
 interface PageImageProps {
+  doc: PDFDocumentProxy | null
   pdfPath: string
   pageNum: number
   isActive: boolean
@@ -54,6 +66,7 @@ interface PageImageProps {
 }
 
 const PageImage = memo(function PageImage({
+  doc,
   pdfPath,
   pageNum,
   isActive,
@@ -70,12 +83,39 @@ const PageImage = memo(function PageImage({
   onUpdateHighlight,
   onDeleteHighlight,
 }: PageImageProps) {
+  // The loaded image's exact ratio wins; until then the PDF's page size (read
+  // without decoding anything) avoids a height jump when the image arrives.
   const [aspect, setAspect] = useState<number | null>(null)
+  const [pageAspect, setPageAspect] = useState<number | null>(null)
+  // True once any image has shown; a zoom swaps `src` but keeps the old image up.
+  const [loaded, setLoaded] = useState(false)
   // attempt 0 = first load; 1 = one retry (cache-busted); 2 = give up.
   const [attempt, setAttempt] = useState(0)
 
+  useEffect(() => {
+    if (!doc) return
+    let cancelled = false
+    void (async () => {
+      try {
+        // Rejects if the document is destroyed mid-flight (e.g. switching PDFs).
+        const page = await doc.getPage(pageNum)
+        try {
+          const { width, height } = pageDimensions(page)
+          if (!cancelled && width > 0) setPageAspect(height / width)
+        } finally {
+          page.cleanup()
+        }
+      } catch (error) {
+        if (!cancelled) reportPdfRenderError(`reading page ${pageNum} size`, error)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [doc, pageNum])
+
   const displayWidth = fitWidth ? fitWidth * displayZoom * DISPLAY_BASE_SCALE : 0
-  const displayHeight = displayWidth * (aspect ?? FALLBACK_ASPECT)
+  const displayHeight = displayWidth * (aspect ?? pageAspect ?? FALLBACK_ASPECT)
   const failed = attempt >= 2
   const baseSrc = fitWidth ? buildScanPageImageUrl(pdfPath, pageNum, renderWidth) : undefined
   const src =
@@ -102,11 +142,20 @@ const PageImage = memo(function PageImage({
           onLoad={(e) => {
             const img = e.currentTarget
             if (img.naturalWidth > 0) setAspect(img.naturalHeight / img.naturalWidth)
+            setLoaded(true)
           }}
           onError={() => setAttempt((a) => Math.min(2, a + 1))}
           className="block rounded-sm bg-white shadow-xl"
           style={{ width: displayWidth, height: displayHeight }}
         />
+      )}
+      {src && !loaded && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 flex items-center justify-center text-foreground-faint"
+        >
+          <Loader2 className="h-5 w-5 animate-spin" />
+        </span>
       )}
       {failed && (
         <button
@@ -139,6 +188,7 @@ const PageImage = memo(function PageImage({
 })
 
 export default function ScanImageView({
+  doc = null,
   pdfPath,
   pageNums,
   activePage,
@@ -184,10 +234,14 @@ export default function ScanImageView({
 
   return (
     <div ref={scrollRef} data-page-scroll className="min-h-0 flex-1 overflow-auto bg-surface-1 p-6">
-      <div className="flex w-full flex-col items-center gap-8">
+      {/* At least as wide as the viewer (narrow pages stay centred) and as wide as
+          the widest page, so a zoomed page overflows only to the scrollable right
+          instead of equally past the unreachable left edge. */}
+      <div className="flex w-max min-w-full flex-col items-center gap-8">
         {pageNums.map((pageNum) => (
           <PageImage
             key={pageNum}
+            doc={doc}
             pdfPath={pdfPath}
             pageNum={pageNum}
             isActive={pageNum === activePage}

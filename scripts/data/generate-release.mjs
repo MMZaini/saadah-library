@@ -104,12 +104,17 @@ export function normalizeLegacyHadith(rawHadith, bookInfo) {
   }
 }
 
-function buildStructureFromHadiths(hadiths) {
+// Chapters are keyed by chapterInCategoryId — the identity the chapter routes
+// use (/chapter/<categoryId>/<chapterInCategoryId>). Titles repeat inside a
+// category in several books (e.g. Nahj al-Balagha, Al-Kafi vols 2-8), so keying
+// by title merged distinct chapters into one entry and made the others
+// unreachable from the chapter lists and prev/next navigation.
+export function buildStructureFromHadiths(hadiths) {
   const structure = {}
 
   for (const hadith of hadiths) {
     const categoryKey = hadith.category || 'Uncategorized'
-    const chapterKey = hadith.chapter || 'No Chapter'
+    const chapterKey = String(hadith.chapterInCategoryId || 0)
 
     structure[categoryKey] ??= {
       category: categoryKey,
@@ -120,7 +125,7 @@ function buildStructureFromHadiths(hadiths) {
     }
 
     structure[categoryKey].chapters[chapterKey] ??= {
-      chapter: chapterKey,
+      chapter: hadith.chapter || 'No Chapter',
       chapterInCategoryId: hadith.chapterInCategoryId || 0,
       hadithCount: 0,
       sourceChapterKey: getChapterPathFromHadith(hadith),
@@ -147,7 +152,7 @@ function buildStructureFromHadiths(hadiths) {
   return structure
 }
 
-function mergeStructures(volumeIds, structureByVolume) {
+export function mergeStructures(volumeIds, structureByVolume) {
   const merged = {}
 
   for (const volumeId of volumeIds) {

@@ -161,31 +161,39 @@ export const getBookIdFromUrlSlug = (urlSlug: string): string => {
   return LOWERCASE_URL_TO_BOOK_ID_MAP[urlSlug.toLowerCase()] || urlSlug
 }
 
-export const isMultiVolumeBook = (bookId: string): boolean => {
-  return Object.keys(MULTI_VOLUME_BOOKS).some((key) => bookId.startsWith(key))
-}
-
-export const getBookConfig = (bookId: string): BookConfig | null => {
-  // Check multi-volume books by prefix
-  for (const [key, config] of Object.entries(MULTI_VOLUME_BOOKS)) {
-    if (bookId.startsWith(key)) {
-      return config
-    }
-  }
-
-  // Check single-volume list
-  if (SINGLE_VOLUME_BOOKS.includes(bookId)) {
-    return {
+// Built once: pages call getBookConfig during render and pass the config (and
+// its `volumes` array) into effect dependencies, so a fresh object per call
+// would refetch and reset state on every re-render.
+const SINGLE_VOLUME_CONFIGS: Record<string, BookConfig> = Object.fromEntries(
+  SINGLE_VOLUME_BOOKS.map((bookId) => [
+    bookId,
+    {
       bookId,
       baseName: bookId,
       englishName: SINGLE_VOLUME_ENGLISH_NAMES[bookId] ?? bookId,
       hasMultipleVolumes: false,
       volumes: [bookId],
       volumeCount: 1,
-    }
+    },
+  ]),
+)
+
+/**
+ * The (stable, shared) config for a dataset bookId: a multi-volume work matches
+ * by prefix, so any of its volume ids resolves to the work's config. Its
+ * `englishName` is the canonical display name (disambiguated where two works
+ * share a title, e.g. "Al-Amālī (Mufīd)" / "Al-Amālī (Ṣaduq)").
+ */
+export const getBookConfig = (bookId: string): BookConfig | null => {
+  if (!bookId) return null
+
+  for (const [key, config] of Object.entries(MULTI_VOLUME_BOOKS)) {
+    if (bookId.startsWith(key)) return config
   }
 
-  return null
+  return Object.prototype.hasOwnProperty.call(SINGLE_VOLUME_CONFIGS, bookId)
+    ? SINGLE_VOLUME_CONFIGS[bookId]
+    : null
 }
 
 // Unified searchable book list for the global search scope selector

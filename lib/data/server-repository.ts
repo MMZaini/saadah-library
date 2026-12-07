@@ -84,8 +84,32 @@ export async function getAvailableBookIds(): Promise<string[]> {
   return books.map((book) => book.bookId)
 }
 
+/** Thrown when a request names a book/volume id that isn't in the release. */
+export class UnknownBookError extends Error {
+  constructor(bookId: string) {
+    super(`Unknown book id: ${bookId}`)
+    this.name = 'UnknownBookError'
+  }
+}
+
+export async function isKnownBookId(bookId: string): Promise<boolean> {
+  return (await getAvailableBookIds()).includes(bookId)
+}
+
+// Per-book artifact paths are built from ids that arrive in requests
+// (?book=, ?volumes=, route params), so every id is checked against the
+// release's books.json before it reaches path.join — input such as
+// `../../../package` can never address a file outside the dataset.
+async function bookArtifactPath(
+  dir: 'volumes' | 'structures' | 'search',
+  bookId: string,
+): Promise<string> {
+  if (!(await isKnownBookId(bookId))) throw new UnknownBookError(bookId)
+  return runtimePath(dir, `${bookId}.json`)
+}
+
 export async function getLocalBookHadiths(bookId: string): Promise<Hadith[]> {
-  return readJson<Hadith[]>(await runtimePath('volumes', `${bookId}.json`))
+  return readJson<Hadith[]>(await bookArtifactPath('volumes', bookId))
 }
 
 export async function getLocalHadith(bookId: string, hadithId: number): Promise<Hadith> {
@@ -110,14 +134,27 @@ export async function findLocalHadithAcrossBooks(
   return null
 }
 
-export async function getLocalRandomHadith(bookId?: string): Promise<Hadith> {
+/**
+ * A random hadith, optionally limited to some books/volumes. Picking from the
+ * pooled refs weights every hadith equally, so a short volume isn't
+ * over-represented when several are given.
+ */
+export async function getLocalRandomHadith(bookIds?: string[]): Promise<Hadith> {
   const random = await readJson<{
     allRefs: LocalHadithRef[]
     byBook: Record<string, LocalHadithRef[]>
   }>(await runtimePath('random.json'))
-  const refs = bookId ? random.byBook[bookId] || [] : random.allRefs
-  if (refs.length === 0)
-    throw new Error(`No hadith refs available${bookId ? ` for ${bookId}` : ''}`)
+  const refs =
+    bookIds && bookIds.length > 0
+      ? bookIds.flatMap((bookId) =>
+          Object.prototype.hasOwnProperty.call(random.byBook, bookId) ? random.byBook[bookId] : [],
+        )
+      : random.allRefs
+  if (refs.length === 0) {
+    throw new Error(
+      `No hadith refs available${bookIds?.length ? ` for ${bookIds.join(', ')}` : ''}`,
+    )
+  }
   const ref = refs[Math.floor(Math.random() * refs.length)]
   return getLocalHadith(ref.bookId, ref.id)
 }
@@ -147,23 +184,57 @@ export interface BookStructureEntry {
   volumeIds: string[]
 }
 
+/** Throws UnknownBookError when any id is not a release volume. */
 export async function getLocalStructure(bookIds: string[]): Promise<StructureMap> {
-  if (bookIds.length === 1) {
-    return readJson<StructureMap>(await runtimePath('structures', `${bookIds[0]}.json`))
-  }
+  const paths = await Promise.all(bookIds.map((bookId) => bookArtifactPath('structures', bookId)))
+  if (paths.length === 1) return readJson<StructureMap>(paths[0])
 
   const all = await getAllLocalStructures()
   const key = `__merged__:${bookIds.slice().sort().join('|')}`
-  if (all[key]) return all[key].structure
+  if (Object.prototype.hasOwnProperty.call(all, key)) return all[key].structure
 
+  // Same volume order as the generator (and the cache key): sorted ids.
+  const order = bookIds.map((bookId, index) => ({ bookId, path: paths[index] }))
+  order.sort((a, b) => (a.bookId < b.bookId ? -1 : a.bookId > b.bookId ? 1 : 0))
   const structures = await Promise.all(
-    bookIds.map((bookId) =>
-      runtimePath('structures', `${bookId}.json`)
-        .then((filePath) => readJson<StructureMap>(filePath))
-        .catch(() => ({})),
-    ),
+    order.map(({ path: filePath }) => readJson<StructureMap>(filePath).catch(() => ({}))),
   )
-  return Object.assign({}, ...structures)
+  return mergeVolumeStructures(
+    order.map(({ bookId }) => bookId),
+    structures,
+  )
+}
+
+/**
+ * Merges per-volume structures the way the release generator builds the
+ * `__merged__` entries (scripts/data/generate-release.mjs mergeStructures):
+ * categories with the same title combine, and chapter keys are prefixed with
+ * their volume so chapters of different volumes never overwrite each other.
+ */
+export function mergeVolumeStructures(
+  volumeIds: string[],
+  structures: StructureMap[],
+): StructureMap {
+  const merged: StructureMap = {}
+  volumeIds.forEach((volumeId, index) => {
+    for (const [categoryKey, category] of Object.entries(structures[index] ?? {})) {
+      const target = (merged[categoryKey] ??= {
+        category: category.category,
+        categoryId: category.categoryId,
+        chapters: {},
+        totalHadiths: 0,
+        sourceChapterKeys: [],
+      })
+      target.totalHadiths += category.totalHadiths
+      for (const key of category.sourceChapterKeys ?? []) {
+        if (!target.sourceChapterKeys?.includes(key)) target.sourceChapterKeys?.push(key)
+      }
+      for (const [chapterKey, chapter] of Object.entries(category.chapters)) {
+        target.chapters[`${volumeId}:${chapterKey}`] = { ...chapter, bookId: volumeId }
+      }
+    }
+  })
+  return merged
 }
 
 export async function getAllLocalStructures(): Promise<Record<string, BookStructureEntry>> {
@@ -171,7 +242,7 @@ export async function getAllLocalStructures(): Promise<Record<string, BookStruct
 }
 
 async function getSearchShard(bookId: string): Promise<LocalSearchEntry[]> {
-  return readJson<LocalSearchEntry[]>(await runtimePath('search', `${bookId}.json`))
+  return readJson<LocalSearchEntry[]>(await bookArtifactPath('search', bookId))
 }
 
 async function hydrateSearchHits(hits: Array<Pick<LocalSearchEntry, 'bookId' | 'id'>>) {

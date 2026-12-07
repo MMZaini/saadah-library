@@ -5,7 +5,6 @@ const prettierIgnore = await readFile('.prettierignore', 'utf8')
 
 const requiredIgnorePatterns = [
   '.next',
-  '.next-build',
   'data/thaqalayn/releases',
   'public/data/thaqalayn',
   'public/covers',
@@ -26,7 +25,7 @@ if (/\bprettier\s+--write\s+\.(?:\s|$)/.test(fixScript)) {
   failures.push('package.json scripts.fix must not run `prettier --write .`.')
 }
 
-for (const forbiddenPath of ['.next-build', 'data/thaqalayn', 'public/data/thaqalayn']) {
+for (const forbiddenPath of ['data/thaqalayn', 'public/data/thaqalayn']) {
   if (formatScript.includes(forbiddenPath)) {
     failures.push(`package.json scripts.format must not directly target ${forbiddenPath}.`)
   }

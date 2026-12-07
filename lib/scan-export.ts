@@ -5,7 +5,7 @@
 // same model drives both the on-screen overlay and these exported images, so
 // what you draw is what you get.
 import JSZip from 'jszip'
-import { renderPage, scaleForWidth, type PDFDocumentProxy } from './pdf-engine'
+import { renderPage, scaleForWidth, type PDFDocumentProxy, type PDFPageProxy } from './pdf-engine'
 import { drawHighlights, type Highlight } from './scan-annotations'
 
 export {
@@ -29,6 +29,26 @@ export interface ExportOptions {
   cover: ExportCover | null
   /** Slug used to name downloaded files, e.g. "al-kafi-volume-1". */
   fileBaseName: string
+}
+
+/** Why an export failed, where it is known, so the UI can say something useful. */
+export type ScanExportFailure = 'cover-image' | 'render' | 'too-large'
+
+export class ScanExportError extends Error {
+  readonly reason: ScanExportFailure
+  /** The PDF page that failed to render (`render` failures). */
+  readonly page: number | null
+
+  constructor(
+    reason: ScanExportFailure,
+    message: string,
+    options: { page?: number; cause?: unknown } = {},
+  ) {
+    super(message, { cause: options.cause })
+    this.name = 'ScanExportError'
+    this.reason = reason
+    this.page = options.page ?? null
+  }
 }
 
 const EXPORT_PAGE_WIDTH = 1500 // px target width per rendered page
@@ -66,23 +86,27 @@ function freeCanvas(canvas: HTMLCanvasElement): void {
   canvas.height = 0
 }
 
+/** A canvas the browser can't back (too large / out of memory) has no 2D context. */
 function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Could not acquire a 2D canvas context')
+  if (!ctx) {
+    freeCanvas(canvas)
+    throw new ScanExportError('too-large', 'Could not acquire a 2D canvas context')
+  }
   return ctx
 }
 
-export function loadImage(src: string): Promise<HTMLImageElement> {
+function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
     img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error(`Failed to load image: ${src}`))
+    img.onerror = () => reject(new ScanExportError('cover-image', `Failed to load image: ${src}`))
     img.src = src
   })
 }
 
 /** Draws an "n/total" pill in the top-right corner. */
-export function drawBadge(ctx: CanvasRenderingContext2D, text: string, canvasWidth: number): void {
+function drawBadge(ctx: CanvasRenderingContext2D, text: string, canvasWidth: number): void {
   const fontSize = Math.max(18, Math.round(canvasWidth * 0.024))
   const padX = Math.round(fontSize * 0.7)
   const padY = Math.round(fontSize * 0.42)
@@ -118,17 +142,25 @@ async function buildPageCanvas(
   highlights: Highlight[],
   badgeText: string | null,
 ): Promise<HTMLCanvasElement> {
-  const page = await doc.getPage(pageNum)
+  const canvas = createCanvas(1, 1)
+  let page: PDFPageProxy | null = null
   try {
+    page = await doc.getPage(pageNum)
     const scale = scaleForWidth(page, EXPORT_PAGE_WIDTH)
-    const canvas = createCanvas(1, 1)
     await renderPage(page, canvas, scale).promise
     const ctx = context2d(canvas)
     drawHighlights(ctx, highlights, canvas.width, canvas.height)
     if (badgeText) drawBadge(ctx, badgeText, canvas.width)
     return canvas
+  } catch (error) {
+    freeCanvas(canvas)
+    if (error instanceof ScanExportError) throw error
+    throw new ScanExportError('render', `Could not render page ${pageNum}`, {
+      page: pageNum,
+      cause: error,
+    })
   } finally {
-    page.cleanup()
+    page?.cleanup()
   }
 }
 
@@ -221,7 +253,8 @@ function canvasToBlob(canvas: HTMLCanvasElement, format: ExportFormat): Promise<
   const quality = format === 'png' ? undefined : 0.92
   return new Promise((resolve, reject) => {
     canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('Canvas export failed'))),
+      (blob) =>
+        blob ? resolve(blob) : reject(new ScanExportError('too-large', 'Canvas export failed')),
       type,
       quality,
     )
@@ -288,52 +321,62 @@ export async function exportPages(
   if (pageNumbers.length === 0) return
   const ext = options.format
   const total = pageNumbers.length
-  const cover = await buildCover(doc, options.cover)
 
   const badgeFor = (index: number): string | null =>
     options.showBadge && total > 1 ? `${index + 1}/${total}` : null
 
-  // A page-rendered cover is reused across pages; free it once at the end.
-  const releaseCover = () => {
-    if (cover instanceof HTMLCanvasElement) freeCanvas(cover)
+  // Every canvas created here is freed as soon as it is used and again in
+  // `finally`, so a failure part-way through never leaves large backing stores
+  // alive. Freeing an already-freed canvas is harmless.
+  const owned: HTMLCanvasElement[] = []
+  const own = (canvas: HTMLCanvasElement): HTMLCanvasElement => {
+    owned.push(canvas)
+    return canvas
   }
 
-  if (options.layout === 'all-cover') {
-    const canvases: HTMLCanvasElement[] = []
+  try {
+    const cover = await buildCover(doc, options.cover)
+    // A page-rendered cover is reused across pages; it is freed once at the end.
+    if (cover instanceof HTMLCanvasElement) own(cover)
+
+    if (options.layout === 'all-cover') {
+      const canvases: HTMLCanvasElement[] = []
+      for (let i = 0; i < pageNumbers.length; i++) {
+        const pageNum = pageNumbers[i]
+        canvases.push(
+          own(
+            await buildPageCanvas(doc, pageNum, highlightsByPage.get(pageNum) ?? [], badgeFor(i)),
+          ),
+        )
+      }
+      const composed = own(composeRow(canvases, cover)) // frees each page canvas as it draws
+      const blob = await canvasToBlob(composed, options.format)
+      freeCanvas(composed)
+      if (cover instanceof HTMLCanvasElement) freeCanvas(cover)
+      triggerDownload(blob, `${options.fileBaseName}-collage.${ext}`)
+      return
+    }
+
+    const items: NamedBlob[] = []
     for (let i = 0; i < pageNumbers.length; i++) {
       const pageNum = pageNumbers[i]
-      canvases.push(
+      const pageCanvas = own(
         await buildPageCanvas(doc, pageNum, highlightsByPage.get(pageNum) ?? [], badgeFor(i)),
       )
+      if (options.layout === 'page-cover' && cover) {
+        const collage = own(composeCollage(pageCanvas, cover))
+        const blob = await canvasToBlob(collage, options.format)
+        freeCanvas(collage)
+        items.push({ blob, filename: `${options.fileBaseName}-p${pageNum}-cover.${ext}` })
+      } else {
+        const blob = await canvasToBlob(pageCanvas, options.format)
+        items.push({ blob, filename: `${options.fileBaseName}-p${pageNum}.${ext}` })
+      }
+      freeCanvas(pageCanvas)
     }
-    const composed = composeRow(canvases, cover) // frees each page canvas as it draws
-    const blob = await canvasToBlob(composed, options.format)
-    freeCanvas(composed)
-    releaseCover()
-    triggerDownload(blob, `${options.fileBaseName}-collage.${ext}`)
-    return
+    if (cover instanceof HTMLCanvasElement) freeCanvas(cover)
+    await deliver(items, options)
+  } finally {
+    for (const canvas of owned) freeCanvas(canvas)
   }
-
-  const items: NamedBlob[] = []
-  for (let i = 0; i < pageNumbers.length; i++) {
-    const pageNum = pageNumbers[i]
-    const pageCanvas = await buildPageCanvas(
-      doc,
-      pageNum,
-      highlightsByPage.get(pageNum) ?? [],
-      badgeFor(i),
-    )
-    if (options.layout === 'page-cover' && cover) {
-      const collage = composeCollage(pageCanvas, cover)
-      const blob = await canvasToBlob(collage, options.format)
-      freeCanvas(collage)
-      items.push({ blob, filename: `${options.fileBaseName}-p${pageNum}-cover.${ext}` })
-    } else {
-      const blob = await canvasToBlob(pageCanvas, options.format)
-      items.push({ blob, filename: `${options.fileBaseName}-p${pageNum}.${ext}` })
-    }
-    freeCanvas(pageCanvas)
-  }
-  releaseCover()
-  await deliver(items, options)
 }

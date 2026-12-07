@@ -30,6 +30,9 @@ import {
 } from '@/lib/rijal-pdfs'
 import { cleanNarratorName } from '@/lib/data/rijal-display'
 import type { NarratorIndexEntry } from '@/lib/data/rijal-types'
+import { useNarratorSearchBackLink } from '@/lib/use-narrator-search'
+import { withBasePath } from '@/lib/assets'
+import { useDocumentTitle } from '@/lib/use-document-title'
 
 const ZOOM_MIN = 0.4
 const ZOOM_MAX = 3
@@ -63,7 +66,8 @@ export default function NarratorPdfViewer() {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [docLoading, setDocLoading] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
-  const [currentPage, setCurrentPage] = useState(1)
+  const [pickedPage, setCurrentPage] = useState<number | null>(null)
+  const backToSearch = useNarratorSearchBackLink()
   const viewerRootRef = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(1)
   const loadHandleRef = useRef<ReturnType<typeof loadPdf> | null>(null)
@@ -77,7 +81,7 @@ export default function NarratorPdfViewer() {
     async function loadNarrator() {
       try {
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_BASE_PATH || ''}/api/narrators/${id}?view=summary`,
+          withBasePath(`/api/narrators/${encodeURIComponent(id)}?view=summary`),
         )
         if (res.status === 404) {
           if (!cancelled) setStatus('notfound')
@@ -109,6 +113,13 @@ export default function NarratorPdfViewer() {
     : null
   const scanUrl = narrator ? getKhoeiRijalScanUrl(narrator) : null
 
+  // The page shown: the one the reader picked, but only while it belongs to the
+  // current narrator's range; otherwise (first render, or after switching
+  // narrator) the range's first page, so the viewer never gets an out-of-range
+  // activePage.
+  const currentPage =
+    pickedPage !== null && pageNums.includes(pickedPage) ? pickedPage : (pageNums[0] ?? 1)
+
   // Open each narrator at the first page of its range, at 100%.
   useEffect(() => {
     if (!pdfRange) return
@@ -130,7 +141,7 @@ export default function NarratorPdfViewer() {
     setDocLoading(true)
     setDocError(null)
 
-    const handle = loadPdf(`${process.env.NEXT_PUBLIC_BASE_PATH || ''}${pdfRange.path}`)
+    const handle = loadPdf(withBasePath(pdfRange.path))
     loadHandleRef.current = handle
     handle.promise
       .then((loaded) => {
@@ -159,11 +170,13 @@ export default function NarratorPdfViewer() {
     }
   }, [])
 
+  const narratorName = narrator ? cleanNarratorName(narrator.primaryName) : null
+  useDocumentTitle(narratorName ? `${narratorName} · PDF` : null)
   useEffect(() => {
-    const name = narrator ? cleanNarratorName(narrator.primaryName) : null
-    if (name) document.title = `${name} PDF`
-    window.dispatchEvent(new CustomEvent('narratorTitleChange', { detail: { title: name } }))
-  }, [narrator])
+    window.dispatchEvent(
+      new CustomEvent('narratorTitleChange', { detail: { title: narratorName } }),
+    )
+  }, [narratorName])
 
   useEffect(() => {
     return () => {
@@ -219,7 +232,9 @@ export default function NarratorPdfViewer() {
           {status === 'notfound' ? 'Narrator not found' : 'Could not load this narrator'}
         </h1>
         <Button variant="outline" size="sm" asChild>
-          <Link href="/narrators">Back to narrators</Link>
+          <Link href={backToSearch.href} onClick={backToSearch.onClick}>
+            Back to narrators
+          </Link>
         </Button>
       </div>
     )

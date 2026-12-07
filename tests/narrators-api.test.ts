@@ -99,6 +99,17 @@ describe('GET /api/narrators/search', () => {
     expect(body.total).toBeLessThanOrEqual(5)
   })
 
+  it('returns the empty result shape for queries below the minimum length', async () => {
+    for (const q of ['h', 'أ', ' h ', '   ']) {
+      const response = await narratorSearchGet(searchRequest({ q }))
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(body.results).toEqual([])
+      expect(body.total).toBe(0)
+      expect(body.metadata).toBeTruthy()
+    }
+  })
+
   it('caps very long queries instead of scanning with them', async () => {
     const response = await narratorSearchGet(searchRequest({ q: 'أبان '.repeat(2000) }))
     expect(response.status).toBe(200)

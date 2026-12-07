@@ -20,6 +20,8 @@ interface ScanSidebarProps {
   onUploadPdf: (file: File) => void
   onSelectVolume: (book: ScanBook, volume: ScanVolume) => void
   onChangePdf: () => void
+  /** Disables "Change PDF" (e.g. while an export is still rendering from this document). */
+  changePdfDisabled?: boolean
   onOpenPage: (n: number, extendRange?: boolean) => void
   onToggleSelectPage: (n: number, extendRange?: boolean) => void
 }
@@ -190,6 +192,7 @@ export default function ScanSidebar(props: ScanSidebarProps) {
     onUploadPdf,
     onSelectVolume,
     onChangePdf,
+    changePdfDisabled = false,
     onOpenPage,
     onToggleSelectPage,
   } = props
@@ -210,7 +213,9 @@ export default function ScanSidebar(props: ScanSidebarProps) {
         <button
           type="button"
           onClick={onChangePdf}
-          className="-ml-2 mb-1 inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground-muted transition-colors hover:bg-surface-2 hover:text-foreground"
+          disabled={changePdfDisabled}
+          title={changePdfDisabled ? 'Wait for the export to finish' : undefined}
+          className="-ml-2 mb-1 inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-foreground-muted transition-colors hover:bg-surface-2 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-foreground-muted"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
           Change PDF

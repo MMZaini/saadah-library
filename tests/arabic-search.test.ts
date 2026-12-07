@@ -2,16 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   containsArabic,
   flexibleArabicWordMatch,
-  flexibleEnglishMatch,
   generateArabicWordVariants,
+  getHighlightSegments,
   getWordSynonyms,
   isArabicQuery,
-  matchesArabicText,
   matchesSearchMode,
   normalizeArabic,
   normalizeEnglishForSearch,
   stemEnglishWord,
 } from '../lib/search-utils'
+import { normalizeArabic as normalizeArabicForReleaseBuild } from '../scripts/data/shared.mjs'
 
 describe('containsArabic / isArabicQuery', () => {
   it('detects Arabic characters anywhere in the text', () => {
@@ -44,28 +44,22 @@ describe('normalizeArabic', () => {
     expect(normalizeArabic('موسى')).toBe('موسي')
   })
 
-  it('normalizes hamza carriers to bare hamza', () => {
-    expect(normalizeArabic('مؤمن')).toBe('مءمن')
-    expect(normalizeArabic('سائل')).toBe('ساءل')
+  it('folds hamza carriers to their carrier letter, as the release generator does', () => {
+    expect(normalizeArabic('مؤمن')).toBe('مومن')
+    expect(normalizeArabic('سائل')).toBe('سايل')
+    expect(normalizeArabic('شيء')).toBe('شيء')
   })
 
-  it('removes Arabic punctuation and collapses whitespace', () => {
+  it('turns punctuation into word breaks and collapses whitespace', () => {
     expect(normalizeArabic('قال،  ثم؛   قال؟')).toBe('قال ثم قال')
+    expect(normalizeArabic('قال:رسول الله (عليه السلام).')).toBe('قال رسول الله عليه السلام')
+    expect(normalizeArabic('﴿الحمد لله﴾')).toBe('الحمد لله')
   })
 
   it('returns empty string for null/undefined/empty input', () => {
     expect(normalizeArabic(null)).toBe('')
     expect(normalizeArabic(undefined)).toBe('')
     expect(normalizeArabic('')).toBe('')
-  })
-})
-
-describe('matchesArabicText', () => {
-  it('matches diacritic- and variant-insensitively', () => {
-    expect(matchesArabicText('إِنَّ ٱلصَّلَاةَ عَمُودُ ٱلدِّينِ', 'الصلاة')).toBe(true)
-    expect(matchesArabicText('إِنَّ ٱلصَّلَاةَ عَمُودُ ٱلدِّينِ', 'الزكاة')).toBe(false)
-    expect(matchesArabicText(null, 'الصلاة')).toBe(false)
-    expect(matchesArabicText('نص', '')).toBe(false)
   })
 })
 
@@ -153,21 +147,66 @@ describe('Islamic-term synonyms', () => {
   })
 })
 
-describe('flexibleEnglishMatch', () => {
-  const text = 'The narration discusses the merits of salah and fasting.'
+describe('normalizeArabic agrees with the release generator', () => {
+  // The server matches queries against search shards whose Arabic text was
+  // pre-normalised at build time, while the client re-filters raw text. Both
+  // stages must reach the same normal form or the server silently drops hits.
+  const samples = [
+    'قَالَ رَسُولُ اللَّهِ (صَلَّى اللَّهُ عَلَيْهِ وَآلِهِ): الْمُؤْمِنُ مِرْآةُ أَخِيهِ',
+    'سَأَلْتُ أَبَا عَبْدِ اللَّهِ عَنِ السَّائِلِ، فَقَالَ؛ نَعَمْ؟',
+    // Decomposed hamza/madda above (combining U+0654 / U+0653)
+    'مؤمن آمن',
+    '٦ـ محمّد بن يحيى عن أحمد بن محمّد. ﴿الحمد لله﴾',
+    'رَضِیتُ بِاللَّهِ رَبّاً کَانَ',
+    // Stray spacing accents that NFKD splits into a space + combining mark
+    '¸\n837 - وَ رَوَى زُرَارَةُ ´فقال',
+  ]
 
-  it('matches through synonyms and stemming', () => {
-    expect(flexibleEnglishMatch(text, ['prayer'])).toBe(true) // synonym: salah
-    expect(flexibleEnglishMatch(text, ['fast'])).toBe(true) // stem of fasting
-    expect(flexibleEnglishMatch(text, ['merit', 'salah'])).toBe(true)
-    expect(flexibleEnglishMatch(text, ['zakat'])).toBe(false)
+  it('normalizing raw text equals normalizing generator output', () => {
+    for (const sample of samples) {
+      expect(normalizeArabic(normalizeArabicForReleaseBuild(sample))).toBe(normalizeArabic(sample))
+    }
   })
 
-  it('requires every search word to match', () => {
-    expect(flexibleEnglishMatch(text, ['salah', 'pilgrimage'])).toBe(false)
+  it('matches hamza-carrier queries against pre-normalised shard text', () => {
+    const shardText = normalizeArabicForReleaseBuild('قَالَ الْمُؤْمِنُ لِلسَّائِلِ')
+    expect(matchesSearchMode({ query: 'المؤمن', mode: 'exactPhrase', arabicText: shardText })).toBe(
+      true,
+    )
+    expect(
+      matchesSearchMode({ query: 'السائل', mode: 'flexibleMatching', arabicText: shardText }),
+    ).toBe(true)
   })
 
-  it('can disable synonym expansion', () => {
-    expect(flexibleEnglishMatch(text, ['prayer'], { useSynonyms: false })).toBe(false)
+  it('matches exact words that sit next to punctuation', () => {
+    const text = 'قال: رسول الله (عليه السلام) قال.'
+    expect(matchesSearchMode({ query: 'قال', mode: 'exactWords', arabicText: text })).toBe(true)
+    expect(matchesSearchMode({ query: 'قال رسول', mode: 'exactPhrase', arabicText: text })).toBe(
+      true,
+    )
+    expect(matchesSearchMode({ query: 'السلام', mode: 'exactWords', arabicText: text })).toBe(true)
+  })
+})
+
+describe('Arabic highlighting around punctuation', () => {
+  it('highlights a word glued to punctuation without swallowing it', () => {
+    expect(getHighlightSegments('قال:رسول الله (عليه السلام)', 'رسول')).toEqual([
+      { text: 'قال:', highlight: false },
+      { text: 'رسول', highlight: true },
+      { text: ' الله (عليه السلام)', highlight: false },
+    ])
+    expect(getHighlightSegments('فقال(عليه السلام):', 'عليه')).toEqual([
+      { text: 'فقال(', highlight: false },
+      { text: 'عليه', highlight: true },
+      { text: ' السلام):', highlight: false },
+    ])
+  })
+
+  it('keeps diacritics inside the highlighted word', () => {
+    expect(getHighlightSegments('قَالَ: الْمُؤْمِنُ مِرْآةُ', 'المؤمن')).toEqual([
+      { text: 'قَالَ: ', highlight: false },
+      { text: 'الْمُؤْمِنُ', highlight: true },
+      { text: ' مِرْآةُ', highlight: false },
+    ])
   })
 })

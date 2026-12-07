@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { Loader2 } from 'lucide-react'
+import { useDocumentTitle } from '@/lib/use-document-title'
 
 // The studio renders PDFs with pdf.js (browser-only APIs), so it must never run
 // during SSR. A client-component dynamic import with `ssr: false` guarantees the
@@ -17,5 +18,6 @@ const ScansStudio = dynamic(() => import('@/components/scans/ScansStudio'), {
 })
 
 export default function ScansPage() {
+  useDocumentTitle('Scans')
   return <ScansStudio />
 }

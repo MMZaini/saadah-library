@@ -58,7 +58,9 @@ function isValid(bookmark: Partial<NarratorBookmarkData>): bookmark is NarratorB
     typeof bookmark.id === 'string' &&
     typeof bookmark.primaryName === 'string' &&
     typeof bookmark.volumeNumber === 'number' &&
-    typeof bookmark.timestamp === 'number'
+    typeof bookmark.timestamp === 'number' &&
+    (bookmark.startPage === undefined || typeof bookmark.startPage === 'number') &&
+    (bookmark.endPage === undefined || typeof bookmark.endPage === 'number')
   )
 }
 
@@ -100,13 +102,9 @@ export function NarratorBookmarksProvider({ children }: { children: React.ReactN
     } catch (error) {
       console.error('Failed to save narrator bookmarks to localStorage:', error)
       if (isQuotaExceededError(error)) {
-        try {
-          const reduced = narratorBookmarks.slice(0, Math.floor(MAX_BOOKMARKS / 2))
-          setNarratorBookmarks(reduced)
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(reduced))
-        } catch (clearError) {
-          console.error('Failed to save reduced narrator bookmarks:', clearError)
-        }
+        // Never trim the list here: the user's bookmarks would be deleted without
+        // their say, and a state change would re-run this effect.
+        console.warn('Narrator bookmarks were not saved: browser storage is full.')
       }
     }
   }, [narratorBookmarks, isHydrated])

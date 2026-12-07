@@ -14,6 +14,36 @@ function searchRequest(params: Record<string, string>) {
   return new NextRequest(`http://localhost/api/search${query ? `?${query}` : ''}`)
 }
 
+describe('path-traversal input', () => {
+  const TRAVERSAL = '../../../../../../package'
+
+  it('search ignores book ids that are not release volumes', async () => {
+    const filtered = await searchGet(searchRequest({ filterOnly: '1', book: TRAVERSAL }))
+    expect(filtered.status).toBe(200)
+    expect((await filtered.json()).results).toEqual([])
+
+    const queried = await searchGet(searchRequest({ q: 'name', book: TRAVERSAL }))
+    expect(queried.status).toBe(200)
+    expect((await queried.json()).total).toBe(0)
+  })
+
+  it('book-structure answers 404 for unknown ids, in the path or in ?volumes=', async () => {
+    const inPath = await bookStructureGet(
+      new NextRequest(`http://localhost/api/book-structure/x`),
+      { params: Promise.resolve({ bookId: TRAVERSAL }) },
+    )
+    expect(inPath.status).toBe(404)
+
+    const inQuery = await bookStructureGet(
+      new NextRequest(
+        `http://localhost/api/book-structure/${SMALL_BOOK}?volumes=${SMALL_BOOK},${encodeURIComponent(TRAVERSAL)}`,
+      ),
+      { params: Promise.resolve({ bookId: SMALL_BOOK }) },
+    )
+    expect(inQuery.status).toBe(404)
+  })
+})
+
 describe('GET /api/search', () => {
   it('returns an empty result set when no query is given', async () => {
     const response = await searchGet(searchRequest({}))
@@ -104,12 +134,12 @@ describe('GET /api/book-structure/[bookId]', () => {
     expect(Object.keys(body.structure).length).toBeGreaterThan(0)
   })
 
-  it('fails with 500 for an unknown book instead of crashing', async () => {
+  it('answers 404 for an unknown book instead of crashing', async () => {
     const request = new NextRequest('http://localhost/api/book-structure/Not-A-Book')
     const response = await bookStructureGet(request, {
       params: Promise.resolve({ bookId: 'Not-A-Book' }),
     })
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(404)
     expect((await response.json()).error).toBeTruthy()
   })
 })

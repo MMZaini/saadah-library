@@ -1,14 +1,22 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
-import { useBookmarks } from '@/lib/bookmarks-context'
+import { useBookmarks, type BookmarkData } from '@/lib/bookmarks-context'
 import { thaqalaynApi, Hadith } from '@/lib/api'
 import { withBasePath } from '@/lib/assets'
 import BookmarkCard from '@/components/BookmarkCard'
 import BookmarkedHadithCard from '@/components/BookmarkedHadithCard'
+import { containsArabic, normalizeArabic } from '@/lib/search-utils'
+import { useIncrementalList } from '@/lib/use-incremental-list'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Bookmark, Search, Loader2, StickyNote, ChevronDown, Check } from 'lucide-react'
 
 const bookmarkKey = (bookId: string | undefined, id: number) => `${bookId ?? ''}::${id}`
@@ -18,6 +26,50 @@ const FILTER_OPTIONS = [
   { value: 'hadith' as const, label: 'Hadith' },
   { value: 'notes' as const, label: 'Notes' },
 ]
+
+// How many full hadiths to fetch at once when bookmarks are first resolved.
+const FETCH_CONCURRENCY = 4
+
+type SearchFilter = (typeof FILTER_OPTIONS)[number]['value']
+
+/** Lower-cased / normalised text for one bookmark, built once per data change. */
+interface SearchEntry {
+  hadithText: string
+  hadithArabic: string
+  notesText: string
+  notesArabic: string
+}
+
+const joinLower = (parts: Array<string | null | undefined>) =>
+  parts.filter(Boolean).join('\n').toLowerCase()
+
+function buildSearchEntry(bookmark: BookmarkData, hadith: Hadith | undefined): SearchEntry {
+  return {
+    hadithText: hadith
+      ? joinLower([
+          hadith.englishText,
+          hadith.arabicText,
+          hadith.category,
+          hadith.chapter,
+          hadith.book,
+          hadith.author,
+          hadith.translator,
+          hadith.majlisiGrading,
+          hadith.mohseniGrading,
+          hadith.behbudiGrading,
+        ])
+      : joinLower([
+          bookmark.preview,
+          bookmark.arabicPreview,
+          bookmark.category,
+          bookmark.chapter,
+          bookmark.book,
+        ]),
+    hadithArabic: normalizeArabic(hadith ? hadith.arabicText : bookmark.arabicPreview),
+    notesText: (bookmark.notes ?? '').toLowerCase(),
+    notesArabic: normalizeArabic(bookmark.notes),
+  }
+}
 
 interface BookmarksNarrationsProps {
   searchQuery: string
@@ -35,20 +87,8 @@ export default function BookmarksNarrations({
   const [hadithsByKey, setHadithsByKey] = useState<Record<string, Hadith>>({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [searchFilter, setSearchFilter] = useState<'both' | 'hadith' | 'notes'>('both')
-  const [isDropdownOpen, setIsDropdownOpen] = useState(false)
+  const [searchFilter, setSearchFilter] = useState<SearchFilter>('both')
   const [globalNotesVisible, setGlobalNotesVisible] = useState(false)
-  const dropdownRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsDropdownOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
 
   // Identity of the bookmark set — notes edits and reorderings don't change it.
   const bookmarkIdentityKey = useMemo(
@@ -73,6 +113,7 @@ export default function BookmarksNarrations({
     const unresolvable = bookmarks.length - wanted.length
 
     if (missing.length === 0) {
+      setLoading(false)
       setError(
         unresolvable > 0
           ? `${unresolvable} older bookmark(s) could not be matched to a book; showing saved previews.`
@@ -85,20 +126,32 @@ export default function BookmarksNarrations({
       setLoading(true)
       setError(null)
 
-      const fetched = await Promise.all(
-        missing.map(async (bookmark) => {
+      // Small worker pool instead of firing every request at once (up to 1000
+      // bookmarks would otherwise mean 1000 simultaneous fetches).
+      const fetched: Array<readonly [string, Hadith] | null> = new Array(missing.length).fill(null)
+      let nextIndex = 0
+      const worker = async () => {
+        while (!cancelled) {
+          const index = nextIndex++
+          if (index >= missing.length) return
+          const bookmark = missing[index]
           try {
             const hadith = await thaqalaynApi.getSpecificHadith(bookmark.bookId, bookmark.id)
-            return [bookmarkKey(bookmark.bookId, bookmark.id), hadith] as const
+            fetched[index] = [bookmarkKey(bookmark.bookId, bookmark.id), hadith] as const
           } catch {
-            return null
+            fetched[index] = null
           }
-        }),
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(FETCH_CONCURRENCY, missing.length) }, () => worker()),
       )
 
       if (cancelled) return
 
-      const additions = fetched.filter((entry): entry is [string, Hadith] => entry !== null)
+      const additions = fetched.filter(
+        (entry): entry is readonly [string, Hadith] => entry !== null,
+      )
       if (additions.length > 0) {
         setHadithsByKey((prev) => ({ ...prev, ...Object.fromEntries(additions) }))
       }
@@ -121,73 +174,82 @@ export default function BookmarksNarrations({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookmarkIdentityKey])
 
-  const fullHadiths = useMemo(
+  const trimmedQuery = searchQuery.trim()
+  const hasQuery = trimmedQuery.length > 0
+
+  // Lower-cased / normalised text per bookmark, built once when the data changes
+  // (and only while a search is active) instead of on every keystroke.
+  const searchEntries = useMemo(
     () =>
-      bookmarks
-        .map((bookmark) => hadithsByKey[bookmarkKey(bookmark.bookId, bookmark.id)])
-        .filter((hadith): hadith is Hadith => Boolean(hadith)),
-    [bookmarks, hadithsByKey],
-  )
-
-  const filteredBookmarks = bookmarks.filter((bookmark) => {
-    if (!searchQuery.trim()) return true
-    const query = searchQuery.toLowerCase()
-    // Match on bookId + id: hadith IDs repeat across books, so id alone collides.
-    const fullHadith = fullHadiths.find((h) => h.id === bookmark.id && h.bookId === bookmark.bookId)
-
-    switch (searchFilter) {
-      case 'hadith':
-        if (fullHadith) {
-          return (
-            fullHadith.englishText?.toLowerCase().includes(query) ||
-            fullHadith.arabicText?.toLowerCase().includes(query) ||
-            fullHadith.category?.toLowerCase().includes(query) ||
-            fullHadith.chapter?.toLowerCase().includes(query) ||
-            fullHadith.book?.toLowerCase().includes(query) ||
-            fullHadith.author?.toLowerCase().includes(query) ||
-            fullHadith.translator?.toLowerCase().includes(query) ||
-            fullHadith.majlisiGrading?.toLowerCase().includes(query) ||
-            fullHadith.mohseniGrading?.toLowerCase().includes(query) ||
-            fullHadith.behbudiGrading?.toLowerCase().includes(query)
+      hasQuery
+        ? bookmarks.map((bookmark) =>
+            buildSearchEntry(bookmark, hadithsByKey[bookmarkKey(bookmark.bookId, bookmark.id)]),
           )
-        }
-        return (
-          bookmark.preview.toLowerCase().includes(query) ||
-          bookmark.arabicPreview?.toLowerCase().includes(query) ||
-          bookmark.category.toLowerCase().includes(query) ||
-          bookmark.chapter.toLowerCase().includes(query) ||
-          bookmark.book.toLowerCase().includes(query)
-        )
-      case 'notes':
-        return bookmark.notes?.toLowerCase().includes(query) || false
-      default: {
-        const hadithMatch = fullHadith
-          ? fullHadith.englishText?.toLowerCase().includes(query) ||
-            fullHadith.arabicText?.toLowerCase().includes(query) ||
-            fullHadith.category?.toLowerCase().includes(query) ||
-            fullHadith.chapter?.toLowerCase().includes(query) ||
-            fullHadith.book?.toLowerCase().includes(query) ||
-            fullHadith.author?.toLowerCase().includes(query) ||
-            fullHadith.translator?.toLowerCase().includes(query) ||
-            fullHadith.majlisiGrading?.toLowerCase().includes(query) ||
-            fullHadith.mohseniGrading?.toLowerCase().includes(query) ||
-            fullHadith.behbudiGrading?.toLowerCase().includes(query)
-          : bookmark.preview.toLowerCase().includes(query) ||
-            bookmark.arabicPreview?.toLowerCase().includes(query) ||
-            bookmark.category.toLowerCase().includes(query) ||
-            bookmark.chapter.toLowerCase().includes(query) ||
-            bookmark.book.toLowerCase().includes(query)
-        const notesMatch = bookmark.notes?.toLowerCase().includes(query)
-        return hadithMatch || notesMatch
-      }
-    }
-  })
-
-  const filteredFullHadiths = fullHadiths.filter((hadith) =>
-    filteredBookmarks.some(
-      (bookmark) => bookmark.id === hadith.id && bookmark.bookId === hadith.bookId,
-    ),
+        : null,
+    [hasQuery, bookmarks, hadithsByKey],
   )
+
+  const filteredBookmarks = useMemo(() => {
+    if (!searchEntries) return bookmarks
+    // Arabic queries match diacritic-insensitively against normalised text.
+    const arabic = containsArabic(trimmedQuery) ? normalizeArabic(trimmedQuery) : ''
+    const query = trimmedQuery.toLowerCase()
+    const matches = (text: string, normalised: string) =>
+      arabic ? normalised.includes(arabic) : text.includes(query)
+
+    return bookmarks.filter((_, index) => {
+      const entry = searchEntries[index]
+      const hadithMatch = matches(entry.hadithText, entry.hadithArabic)
+      const notesMatch = matches(entry.notesText, entry.notesArabic)
+      switch (searchFilter) {
+        case 'hadith':
+          return hadithMatch
+        case 'notes':
+          return notesMatch
+        default:
+          return hadithMatch || notesMatch
+      }
+    })
+  }, [bookmarks, searchEntries, trimmedQuery, searchFilter])
+
+  // Full hadith cards first, then saved-preview cards for bookmarks whose full
+  // content isn't available (legacy entries without a bookId, or failed loads).
+  const { orderedKeys, bookmarkByKey, fullCount } = useMemo(() => {
+    const byKey = new Map<string, BookmarkData>()
+    const full: string[] = []
+    const previews: string[] = []
+    for (const bookmark of filteredBookmarks) {
+      const key = bookmarkKey(bookmark.bookId, bookmark.id)
+      byKey.set(key, bookmark)
+      ;(hadithsByKey[key] ? full : previews).push(key)
+    }
+    return {
+      orderedKeys: [...full, ...previews],
+      bookmarkByKey: byKey,
+      fullCount: full.length,
+    }
+  }, [filteredBookmarks, hadithsByKey])
+
+  // The incremental list resets its window whenever the array identity changes, so
+  // hand it a key list that only changes when the keys themselves do — editing a
+  // note (which replaces the bookmark objects) must not collapse a long list.
+  const keySignature = orderedKeys.join('|')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableKeys = useMemo(() => orderedKeys, [keySignature])
+  const { visibleItems, hasMore, remainingCount, sentinelRef, showAll } =
+    useIncrementalList(stableKeys)
+
+  const currentFilterLabel = FILTER_OPTIONS.find((opt) => opt.value === searchFilter)?.label
+
+  const fullVisible: Array<{ key: string; hadith: Hadith; bookmark: BookmarkData }> = []
+  const previewVisible: Array<{ key: string; bookmark: BookmarkData }> = []
+  for (const key of visibleItems) {
+    const bookmark = bookmarkByKey.get(key)
+    if (!bookmark) continue
+    const hadith = hadithsByKey[key]
+    if (hadith) fullVisible.push({ key, hadith, bookmark })
+    else previewVisible.push({ key, bookmark })
+  }
 
   if (bookmarkCount === 0) {
     return (
@@ -206,7 +268,7 @@ export default function BookmarksNarrations({
 
   // Full-screen spinner only on the initial load; later fetches (e.g. an
   // import adding new bookmarks) keep the existing list on screen.
-  if (loading && fullHadiths.length === 0) {
+  if (loading && Object.keys(hadithsByKey).length === 0) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
@@ -221,45 +283,37 @@ export default function BookmarksNarrations({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <span className="text-xs font-medium text-foreground-muted">Search in:</span>
-          <div className="relative min-w-[130px]" ref={dropdownRef}>
-            <button
-              type="button"
-              onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-              className="flex w-full items-center justify-between rounded-lg border border-border bg-surface-1 px-3.5 py-2.5 text-sm text-foreground transition-colors hover:bg-surface-2"
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Search in: ${currentFilterLabel}`}
+                className="group flex min-w-[130px] items-center justify-between rounded-lg border border-border bg-surface-1 px-3.5 py-2.5 text-sm text-foreground transition-colors hover:bg-surface-2"
+              >
+                <span>{currentFilterLabel}</span>
+                <ChevronDown className="ml-2 h-3.5 w-3.5 text-foreground-muted transition-transform group-data-[state=open]:rotate-180" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="min-w-[var(--radix-dropdown-menu-trigger-width)] rounded-lg p-0"
             >
-              <span>{FILTER_OPTIONS.find((opt) => opt.value === searchFilter)?.label}</span>
-              <ChevronDown
-                className={cn(
-                  'ml-2 h-3.5 w-3.5 text-foreground-muted transition-transform',
-                  isDropdownOpen && 'rotate-180',
-                )}
-              />
-            </button>
-
-            {isDropdownOpen && (
-              <div className="absolute left-0 right-0 top-full z-50 mt-1 overflow-hidden rounded-lg border border-border bg-surface-1 shadow-lg">
-                {FILTER_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      setSearchFilter(option.value)
-                      setIsDropdownOpen(false)
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between px-3.5 py-2.5 text-left text-sm transition-colors',
-                      searchFilter === option.value
-                        ? 'bg-accent text-accent-foreground'
-                        : 'text-foreground hover:bg-surface-2',
-                    )}
-                  >
-                    <span>{option.label}</span>
-                    {searchFilter === option.value && <Check className="h-3.5 w-3.5" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              {FILTER_OPTIONS.map((option) => (
+                <DropdownMenuItem
+                  key={option.value}
+                  onSelect={() => setSearchFilter(option.value)}
+                  className={cn(
+                    'justify-between rounded-none px-3.5 py-2.5',
+                    searchFilter === option.value &&
+                      'bg-accent text-accent-foreground focus:bg-accent/90',
+                  )}
+                >
+                  <span>{option.label}</span>
+                  {searchFilter === option.value && <Check className="h-3.5 w-3.5" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <Button
@@ -273,7 +327,7 @@ export default function BookmarksNarrations({
       </div>
 
       {/* Search results info */}
-      {searchQuery.trim() && (
+      {hasQuery && (
         <p className="text-xs text-foreground-muted">
           {filteredBookmarks.length === bookmarkCount
             ? `Showing all ${bookmarkCount} narrations`
@@ -288,7 +342,7 @@ export default function BookmarksNarrations({
         </div>
       )}
 
-      {filteredBookmarks.length === 0 && searchQuery.trim() ? (
+      {filteredBookmarks.length === 0 && hasQuery ? (
         <div className="py-16 text-center">
           <Search className="mx-auto mb-3 h-12 w-12 text-foreground-faint" />
           <h2 className="mb-1 text-lg font-semibold text-foreground">No results found</h2>
@@ -302,47 +356,44 @@ export default function BookmarksNarrations({
       ) : (
         <>
           {/* Full hadith cards */}
-          {filteredFullHadiths.length > 0 && (
+          {fullVisible.length > 0 && (
             <div className="space-y-5">
-              {filteredFullHadiths.map((hadith, idx) => {
-                const bookmark = filteredBookmarks.find(
-                  (b) => b.id === hadith.id && b.bookId === hadith.bookId,
-                )
-                return bookmark ? (
-                  <BookmarkedHadithCard
-                    key={hadith.bookId + ':' + hadith.id}
-                    hadith={hadith}
-                    bookmark={bookmark}
-                    position={idx + 1}
-                    showViewChapter={false}
-                    globalNotesVisible={globalNotesVisible}
-                  />
-                ) : null
-              })}
+              {fullVisible.map(({ key, hadith, bookmark }, idx) => (
+                <BookmarkedHadithCard
+                  key={key}
+                  hadith={hadith}
+                  bookmark={bookmark}
+                  position={idx + 1}
+                  showViewChapter={false}
+                  globalNotesVisible={globalNotesVisible}
+                />
+              ))}
             </div>
           )}
 
           {/* Preview cards for bookmarks whose full content isn't available
               (legacy entries without a bookId, or failed loads) — previously a
               mixed list silently hid these. */}
-          {(() => {
-            const previewBookmarks = filteredBookmarks.filter(
-              (bookmark) => !hadithsByKey[bookmarkKey(bookmark.bookId, bookmark.id)],
-            )
-            if (previewBookmarks.length === 0) return null
-            return (
-              <div className={cn('space-y-4', filteredFullHadiths.length > 0 && 'mt-6')}>
-                <p className="text-xs text-foreground-muted">
-                  {filteredFullHadiths.length > 0
-                    ? 'Saved previews (full content unavailable for these):'
-                    : 'Full content could not be loaded. Here are your bookmark previews:'}
-                </p>
-                {previewBookmarks.map((bookmark) => (
-                  <BookmarkCard key={bookmark.bookId + ':' + bookmark.id} bookmark={bookmark} />
-                ))}
-              </div>
-            )
-          })()}
+          {previewVisible.length > 0 && (
+            <div className={cn('space-y-4', fullCount > 0 && 'mt-6')}>
+              <p className="text-xs text-foreground-muted">
+                {fullCount > 0
+                  ? 'Saved previews (full content unavailable for these):'
+                  : 'Full content could not be loaded. Here are your bookmark previews:'}
+              </p>
+              {previewVisible.map(({ key, bookmark }) => (
+                <BookmarkCard key={key} bookmark={bookmark} />
+              ))}
+            </div>
+          )}
+
+          {hasMore && (
+            <div ref={sentinelRef} className="flex justify-center py-2">
+              <Button variant="outline" size="sm" onClick={showAll}>
+                Show all ({remainingCount} more)
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>

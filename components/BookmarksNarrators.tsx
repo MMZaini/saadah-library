@@ -1,9 +1,15 @@
 'use client'
 
 import Link from 'next/link'
+import { useMemo } from 'react'
 import { Search, UserSearch } from 'lucide-react'
 import { useNarratorBookmarks } from '@/lib/narrator-bookmarks-context'
 import { cleanNarratorName } from '@/lib/data/rijal-display'
+import {
+  containsArabic,
+  normalizeArabicNarratorName,
+  normalizeEnglishForSearch,
+} from '@/lib/search-utils'
 import NarratorBookmarkCard from '@/components/NarratorBookmarkCard'
 import { Button } from '@/components/ui/button'
 
@@ -18,19 +24,31 @@ export default function BookmarksNarrators({
 }: BookmarksNarratorsProps) {
   const { narratorBookmarks, narratorBookmarkCount } = useNarratorBookmarks()
 
-  const query = searchQuery.trim().toLowerCase()
-  const filtered = !query
-    ? narratorBookmarks
-    : narratorBookmarks.filter((bookmark) => {
-        return (
-          cleanNarratorName(bookmark.primaryName).toLowerCase().includes(query) ||
-          bookmark.primaryName.toLowerCase().includes(query) ||
-          bookmark.transliteratedName?.toLowerCase().includes(query) ||
-          bookmark.preview?.toLowerCase().includes(query) ||
-          bookmark.notes?.toLowerCase().includes(query) ||
-          String(bookmark.entryNumber ?? bookmark.sourceEntryNumber ?? '').includes(query)
-        )
-      })
+  const query = searchQuery.trim()
+  const filtered = useMemo(() => {
+    // Transliterations carry diacritics ("Ḥusayn"), so both sides are normalised:
+    // English folds case and marks, Arabic folds hamza/alif/ya variants and tashkeel.
+    const queryEnglish = normalizeEnglishForSearch(query)
+    const queryArabic = containsArabic(query) ? normalizeArabicNarratorName(query) : ''
+    if (!queryEnglish && !queryArabic) return narratorBookmarks
+
+    const matches = (text: string | undefined) => {
+      if (!text) return false
+      if (queryEnglish && normalizeEnglishForSearch(text).includes(queryEnglish)) return true
+      return queryArabic !== '' && normalizeArabicNarratorName(text).includes(queryArabic)
+    }
+
+    return narratorBookmarks.filter(
+      (bookmark) =>
+        matches(cleanNarratorName(bookmark.primaryName)) ||
+        matches(bookmark.primaryName) ||
+        matches(bookmark.transliteratedName) ||
+        matches(bookmark.preview) ||
+        matches(bookmark.notes) ||
+        (queryEnglish !== '' &&
+          String(bookmark.entryNumber ?? bookmark.sourceEntryNumber ?? '').includes(queryEnglish)),
+    )
+  }, [narratorBookmarks, query])
 
   if (narratorBookmarkCount === 0) {
     return (

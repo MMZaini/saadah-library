@@ -36,6 +36,10 @@ async function readJson<T>(filePath: string): Promise<T> {
 
   const promise = fs.readFile(filePath, 'utf8').then((text) => JSON.parse(text) as T)
   jsonCache.set(filePath, promise)
+  // A failed read must not stay cached, or every later request would reject too.
+  promise.catch(() => {
+    if (jsonCache.get(filePath) === promise) jsonCache.delete(filePath)
+  })
   return promise
 }
 

@@ -8,13 +8,24 @@
 // network request).
 
 import { cacheGet, cacheSet } from './hadith-cache'
+import type { Hadith } from './api'
+import { withBasePath } from './assets'
 
 // ── Types ────────────────────────────────────────────────────────────────
 
+/**
+ * Chapters are keyed by an opaque string — `chapterInCategoryId` for a single
+ * volume, `<volumeId>:<chapterInCategoryId>` in merged multi-volume
+ * structures. Display `chapter`, never the key: chapter titles repeat within
+ * a category in several books, which is why they can't be the key.
+ */
 export interface ChapterMeta {
   chapter: string
   chapterInCategoryId: number
   hadithCount: number
+  /** Volume the chapter belongs to (set in generated structures). */
+  bookId?: string
+  volume?: number
 }
 
 export interface CategoryMeta {
@@ -43,9 +54,61 @@ interface AllStructuresResponse {
   >
 }
 
+/**
+ * Client-side fallback for when the structure API is unavailable: the same
+ * category → chapter summary, built from full hadith records and keyed like
+ * the generated structures (see ChapterMeta).
+ */
+export function buildStructureFromHadiths(
+  hadiths: Pick<
+    Hadith,
+    'bookId' | 'volume' | 'category' | 'categoryId' | 'chapter' | 'chapterInCategoryId'
+  >[],
+): BookStructureMap {
+  const multiVolume = new Set(hadiths.map((hadith) => hadith.bookId)).size > 1
+  const structure: BookStructureMap = {}
+
+  for (const hadith of hadiths) {
+    const categoryKey = hadith.category || 'Uncategorized'
+    const chapterId = hadith.chapterInCategoryId || 0
+    const chapterKey = multiVolume ? `${hadith.bookId}:${chapterId}` : String(chapterId)
+
+    const category = (structure[categoryKey] ??= {
+      category: categoryKey,
+      categoryId: hadith.categoryId || '',
+      chapters: {},
+      totalHadiths: 0,
+    })
+    const chapter = (category.chapters[chapterKey] ??= {
+      chapter: hadith.chapter || 'No Chapter',
+      chapterInCategoryId: chapterId,
+      hadithCount: 0,
+      bookId: hadith.bookId,
+      volume: hadith.volume,
+    })
+    chapter.hadithCount++
+    category.totalHadiths++
+  }
+
+  for (const category of Object.values(structure)) {
+    category.chapters = Object.fromEntries(
+      Object.entries(category.chapters).sort(
+        ([, a], [, b]) => a.chapterInCategoryId - b.chapterInCategoryId,
+      ),
+    )
+  }
+
+  return structure
+}
+
 // ── Cache key helper ─────────────────────────────────────────────────────
 
 const STRUCTURE_TTL = 24 * 60 * 60 * 1000 // 24 hours
+
+// Bumped when the structure SHAPE changes without a new dataset version, so
+// caches (IndexedDB entries, CDN responses for the unversioned API URLs)
+// holding the old shape are bypassed. s2: chapters keyed by id, not title.
+const STRUCTURE_SCHEMA = 's2'
 
 let datasetVersionPromise: Promise<string> | null = null
 
@@ -54,8 +117,7 @@ async function getDatasetVersion(): Promise<string> {
 
   datasetVersionPromise = (async () => {
     try {
-      const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
-      const res = await fetch(`${basePath}/data/thaqalayn/current/manifest.json`)
+      const res = await fetch(withBasePath('/data/thaqalayn/current/manifest.json'))
       if (!res.ok) throw new Error(`manifest ${res.status}`)
       const manifest = (await res.json()) as { version?: string }
       return manifest.version || 'unknown'
@@ -71,7 +133,15 @@ async function getDatasetVersion(): Promise<string> {
 }
 
 function structureCacheKey(bookIds: string[], version: string): string {
-  return `book-structure:${version}:${bookIds.slice().sort().join('|')}`
+  return `book-structure:${version}:${STRUCTURE_SCHEMA}:${bookIds.slice().sort().join('|')}`
+}
+
+function seededCacheKey(version: string): string {
+  return `book-structures-seeded:${version}:${STRUCTURE_SCHEMA}`
+}
+
+function cacheBuster(version: string): string {
+  return `v=${encodeURIComponent(`${version}-${STRUCTURE_SCHEMA}`)}`
 }
 
 // ── Prefetch state ───────────────────────────────────────────────────────
@@ -94,13 +164,19 @@ export function prefetchAllStructures(): Promise<void> {
 
 async function _doPrefetch(): Promise<void> {
   try {
-    const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
-    const res = await fetch(`${basePath}/api/all-book-structures`)
+    const version = await getDatasetVersion()
+    // Already seeded (within the TTL) by an earlier visit: the ~3 MB download
+    // would only rewrite identical entries.
+    if (version !== 'unknown' && (await cacheGet(seededCacheKey(version)))) {
+      prefetchDone = true
+      return
+    }
+
+    const res = await fetch(withBasePath(`/api/all-book-structures?${cacheBuster(version)}`))
     if (!res.ok) return
 
     const data: AllStructuresResponse = await res.json()
     if (!data.structures) return
-    const version = await getDatasetVersion()
 
     // Store every entry in IndexedDB with the correct cache key
     const storeOps: Promise<void>[] = []
@@ -123,6 +199,7 @@ async function _doPrefetch(): Promise<void> {
     }
 
     await Promise.all(storeOps)
+    if (version !== 'unknown') await cacheSet(seededCacheKey(version), true, STRUCTURE_TTL)
     prefetchDone = true
   } catch {
     // Non-critical — components will fall back to on-demand fetch
@@ -148,8 +225,9 @@ export async function fetchBookStructure(bookId: string): Promise<BookStructureM
   }
 
   try {
-    const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
-    const res = await fetch(`${basePath}/api/book-structure/${encodeURIComponent(bookId)}`)
+    const res = await fetch(
+      withBasePath(`/api/book-structure/${encodeURIComponent(bookId)}?${cacheBuster(version)}`),
+    )
     if (!res.ok) return null
 
     const data: BookStructureResponse = await res.json()
@@ -182,12 +260,13 @@ export async function fetchMultiVolumeStructure(
   }
 
   try {
-    const basePath = process.env.NEXT_PUBLIC_BASE_PATH || ''
     // Use the first volume's ID as the route param and the rest as a query param
     const primary = volumeIds[0]
     const allVolumes = volumeIds.join(',')
     const res = await fetch(
-      `${basePath}/api/book-structure/${encodeURIComponent(primary)}?volumes=${encodeURIComponent(allVolumes)}`,
+      withBasePath(
+        `/api/book-structure/${encodeURIComponent(primary)}?volumes=${encodeURIComponent(allVolumes)}&${cacheBuster(version)}`,
+      ),
     )
     if (!res.ok) return null
 

@@ -9,7 +9,7 @@ import { buildScanPageImageUrl } from '@/lib/scan-image'
 import { reportPdfRenderError } from '@/lib/scan-viewer'
 import { cn } from '@/lib/utils'
 
-const THUMB_WIDTH = 132 // render target width in CSS px (DPR-independent; small = fast)
+const MAX_THUMB_DPR = 2 // sharp on retina tiles without rendering 3× bitmaps
 const THUMB_IMAGE_WIDTH = 280 // server image width for the mobile <img> thumbnail path
 const COLS = 2
 const GRID_GAP = 10 // matches gap-2.5 (0.625rem)
@@ -19,6 +19,8 @@ const OVERSCAN_ROWS = 4 // rows rendered beyond the viewport, each side
 interface ThumbnailProps {
   doc: PDFDocumentProxy
   pageNum: number
+  /** Tile width in CSS px (whole pixels); the page renders to fill it at device resolution. */
+  width: number
   height: number
   isCurrent: boolean
   isSelected: boolean
@@ -31,6 +33,7 @@ interface ThumbnailProps {
 function Thumbnail({
   doc,
   pageNum,
+  width,
   height,
   isCurrent,
   isSelected,
@@ -61,7 +64,8 @@ function Thumbnail({
             return
           }
           try {
-            renderTask = renderPage(page, canvas, scaleForWidth(page, THUMB_WIDTH))
+            const dpr = Math.min(MAX_THUMB_DPR, Math.max(1, window.devicePixelRatio || 1))
+            renderTask = renderPage(page, canvas, scaleForWidth(page, width * dpr))
             signal?.addEventListener('abort', () => renderTask?.cancel(), { once: true })
             await renderTask.promise
             if (!signal?.aborted) setRendered(true)
@@ -80,7 +84,7 @@ function Thumbnail({
       })
 
     return () => controller.abort()
-  }, [doc, pageNum, imagePdfPath])
+  }, [doc, pageNum, imagePdfPath, width])
 
   return (
     <div className="relative" style={{ height }}>
@@ -219,7 +223,10 @@ export default function PageThumbnails({
     const pages: number[] = []
     for (let p = firstPage; p <= lastPage; p++) pages.push(p)
 
-    return { itemHeight, topSpacer, bottomSpacer, pages }
+    // Whole pixels, so sub-pixel layout jitter can't trigger a re-render.
+    const renderWidth = Math.ceil(itemWidth)
+
+    return { itemHeight, renderWidth, topSpacer, bottomSpacer, pages }
   }, [viewport.width, viewport.height, scrollTop, numPages])
 
   return (
@@ -238,6 +245,7 @@ export default function PageThumbnails({
                 key={pageNum}
                 doc={doc}
                 pageNum={pageNum}
+                width={layout.renderWidth}
                 height={layout.itemHeight}
                 isCurrent={pageNum === currentPage}
                 isSelected={selectedPages.has(pageNum)}

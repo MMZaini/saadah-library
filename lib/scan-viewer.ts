@@ -8,6 +8,30 @@ export const SCAN_VIEWER_MAX_FIT_WIDTH = 1100
 export const SCAN_VIEWER_BASE_SCALE = 0.8
 
 /**
+ * Ceiling on one viewer canvas's backing store, in pixels. Zoomed pages at high
+ * DPR would otherwise reach ~40M px (~160 MB) each. Mobile Safari blanks canvases
+ * well before that, so constrained devices get a much smaller cap.
+ */
+export const SCAN_CANVAS_MAX_PIXELS = 16_000_000
+export const SCAN_CANVAS_MAX_PIXELS_CONSTRAINED = 4_000_000
+
+/**
+ * The largest scale ≤ `scale` at which a `width`×`height` (CSS px / PDF unit)
+ * surface fits in `maxPixels` backing-store pixels. The canvas keeps its CSS
+ * size either way, so a capped canvas is only slightly softer, never blank.
+ */
+export function capCanvasScale(
+  width: number,
+  height: number,
+  scale: number,
+  maxPixels: number,
+): number {
+  const area = width * scale * (height * scale)
+  if (!(area > maxPixels)) return scale
+  return scale * Math.sqrt(maxPixels / area)
+}
+
+/**
  * Width (CSS px) a page fits to at zoom 1, given the scroll container's
  * *content-box* width (ResizeObserver `contentRect.width`). The container's
  * padding is already excluded from that measurement, so nothing is subtracted

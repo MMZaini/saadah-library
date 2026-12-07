@@ -2,16 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Loader2, FileText, AlertTriangle, X } from 'lucide-react'
+import { Loader2, FileText, AlertTriangle, X, RotateCw, FolderOpen } from 'lucide-react'
 import { withBasePath } from '@/lib/assets'
 import { loadPdf, type PDFDocumentProxy } from '@/lib/pdf-engine'
 import { getKhoeiRijalPdf, KHOEI_RIJAL_TITLE } from '@/lib/rijal-pdfs'
 import { normalizeExportLayout } from '@/lib/scan-layout'
 import { resolveExportCover } from '@/lib/scan-cover'
-import { exportPages, HIGHLIGHT_COLORS, UNDERLINE_COLORS, type Highlight } from '@/lib/scan-export'
+import {
+  exportPages,
+  HIGHLIGHT_COLORS,
+  ScanExportError,
+  UNDERLINE_COLORS,
+  type Highlight,
+} from '@/lib/scan-export'
 import type { ScanBook, ScanVolume } from '@/lib/scan-sources'
 import { isConstrainedDevice } from '@/lib/device'
 import { isAllowedScanPdfPath } from '@/lib/scan-image'
+import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import ScanSidebar from './ScanSidebar'
 import PageCanvas, { type ScanTool } from './PageCanvas'
@@ -51,6 +58,14 @@ type Source =
 /** A one-shot request to scroll the viewer to a page (new object per request). */
 type ScrollTarget = { page: number; smooth: boolean }
 
+/** A load that can be repeated from the error view. */
+type LoadRequest =
+  | { kind: 'library'; book: ScanBook; volume: ScanVolume }
+  | { kind: 'rijal'; volumeNumber: number; pageSelection: string | null }
+
+/** A load failure replaces the viewer; `retry` is set when trying again can help. */
+type LoadError = { message: string; retry: LoadRequest | null }
+
 function parsePageSelection(value: string | null, maxPage: number): Set<number> {
   const selected = new Set<number>()
   if (!value || maxPage < 1) return selected
@@ -68,6 +83,21 @@ function parsePageSelection(value: string | null, maxPage: number): Set<number> 
   }
 
   return selected
+}
+
+/** Explains an export failure by its cause where it is known. */
+function exportFailureMessage(error: unknown): string {
+  if (error instanceof ScanExportError) {
+    switch (error.reason) {
+      case 'cover-image':
+        return 'Export failed: the book cover image could not be loaded. Please try again, or use a PDF page as the cover.'
+      case 'render':
+        return `Export failed: ${error.page ? `page ${error.page}` : 'a page'} could not be rendered. Please try again.`
+      case 'too-large':
+        return 'Export failed: the image is too large for this browser. Please try fewer pages or a smaller format.'
+    }
+  }
+  return 'Export failed. Please try again.'
 }
 
 function slugify(...parts: (string | undefined)[]): string {
@@ -106,6 +136,10 @@ export default function ScansStudio() {
   const [numPages, setNumPages] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedPages, setSelectedPages] = useState<Set<number>>(new Set())
+  // True once the user picked pages themselves (checkbox, shift-range, deep link).
+  // Only then does the viewer show just the selection; pages auto-selected by
+  // drawing on them are marked for export without narrowing the viewer.
+  const [selectionIsExplicit, setSelectionIsExplicit] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [selectedHighlightId, setSelectedHighlightId] = useState<string | null>(null)
   const [tool, setTool] = useState<ScanTool>(initialTool)
@@ -114,10 +148,11 @@ export default function ScansStudio() {
   const [zoom, setZoom] = useState(1)
   const [loading, setLoading] = useState(false)
   // Load failures replace the viewer (there is no document to show)...
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<LoadError | null>(null)
   // ...whereas export/upload failures are a dismissible notice over a still-usable viewer.
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const exportingRef = useRef(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null)
   const [settings, setSettings] = useState<ExportSettings>({
@@ -139,15 +174,72 @@ export default function ScansStudio() {
   // effect never re-runs (and reloads the PDF) when annotations change.
   const highlightCountRef = useRef(0)
   highlightCountRef.current = highlights.length
+  // Read by the stable toggleSelectPage to tell a tick from an untick.
+  const selectedPagesRef = useRef(selectedPages)
+  selectedPagesRef.current = selectedPages
   const selectedCount = selectedPages.size
+  const hasAnnotations = highlights.length > 0
+  // The viewer (and prev/next) is limited to the selection only when the user chose it.
+  const restrictToSelection = selectionIsExplicit && selectedCount > 0
 
   // Tear down the active document + any in-flight load when leaving the studio.
   // Destroying the loading task also destroys its document proxy and worker.
+  // Bumping the token stops a load that has not created its task yet (an upload
+  // still reading its file) from creating one after unmount.
   useEffect(() => {
+    // The ref objects themselves: the cleanup must act on the latest load.
+    const tokenRef = loadTokenRef
+    const handleRef = loadHandleRef
     return () => {
-      loadHandleRef.current?.destroy()
+      tokenRef.current++
+      handleRef.current?.destroy()
+      handleRef.current = null
     }
   }, [])
+
+  // Annotations live only in memory, so warn before a reload/close/hard navigation
+  // would silently drop them.
+  useEffect(() => {
+    if (!hasAnnotations) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      // Legacy browsers only show the prompt when returnValue is set.
+      event.returnValue = ''
+    }
+    // In-app links (TopBar, BottomNav) navigate client-side, which never fires
+    // beforeunload, so ask before following one. Capture phase runs before
+    // next/link's own click handler, and preventDefault stops it navigating.
+    const onLinkClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return // new tab/window
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+      if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download')) return
+      if (link.target && link.target !== '_self') return
+      const url = new URL(link.href, window.location.href)
+      if (url.origin !== window.location.origin) return
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return
+      const count = highlightCountRef.current
+      const ok = window.confirm(
+        `You have ${count} ${count === 1 ? 'highlight or underline' : 'highlights or underlines'} that will be lost if you leave this page. Leave anyway?`,
+      )
+      if (!ok) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('click', onLinkClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('click', onLinkClick, true)
+    }
+  }, [hasAnnotations])
+
+  // An emptied selection stops narrowing the viewer, so the next auto-selected
+  // page (drawing on it) doesn't restrict prev/next to that one page.
+  useEffect(() => {
+    if (selectedCount === 0) setSelectionIsExplicit(false)
+  }, [selectedCount])
 
   const topBarSourceTitle = source
     ? source.kind === 'upload'
@@ -190,6 +282,7 @@ export default function ScansStudio() {
     setHighlights([])
     setSelectedHighlightId(null)
     setSelectedPages(new Set())
+    setSelectionIsExplicit(false)
     lastSelectedPageRef.current = null
     setCurrentPage(1)
     setZoom(1)
@@ -230,7 +323,10 @@ export default function ScansStudio() {
       } catch {
         if (loadTokenRef.current === token) {
           clearFailedSource()
-          setLoadError('Could not load this PDF. Please try again.')
+          setLoadError({
+            message: 'Could not load this PDF. Please try again.',
+            retry: { kind: 'library', book, volume },
+          })
         }
       } finally {
         if (loadTokenRef.current === token) setLoading(false)
@@ -290,10 +386,12 @@ export default function ScansStudio() {
     async (volumeNumber: number, pageSelection: string | null) => {
       const pdf = getKhoeiRijalPdf(volumeNumber)
       if (!pdf) {
-        setLoadError('Could not find this narrator PDF volume.')
+        setLoadError({ message: 'Could not find this narrator PDF volume.', retry: null })
         return
       }
 
+      // Following a new narrator link replaces the PDF, like "Change PDF" does.
+      if (!confirmDiscardAnnotations()) return
       const token = beginLoad('page')
       setSettings((s) => ({ ...s, coverEnabled: true }))
 
@@ -319,20 +417,31 @@ export default function ScansStudio() {
           volumeLabel: `Volume ${pdf.volumeNumber}`,
         })
         setSelectedPages(selected)
+        setSelectionIsExplicit(selected.size > 0)
         lastSelectedPageRef.current = selected.size ? firstSelected : null
         setCurrentPage(firstSelected)
         setSettings((s) => ({ ...s, coverSource: 'page', coverPage: 1 }))
       } catch {
         if (loadTokenRef.current === token) {
           clearFailedSource()
-          setLoadError('Could not load this narrator PDF. Please try again.')
+          setLoadError({
+            message: 'Could not load this narrator PDF. Please try again.',
+            retry: { kind: 'rijal', volumeNumber, pageSelection },
+          })
         }
       } finally {
         if (loadTokenRef.current === token) setLoading(false)
       }
     },
-    [beginLoad, clearFailedSource],
+    [beginLoad, clearFailedSource, confirmDiscardAnnotations],
   )
+
+  const retryLoad = useCallback(() => {
+    const request = loadError?.retry
+    if (!request) return
+    if (request.kind === 'library') void loadSource(request.book, request.volume)
+    else void loadRijalVolume(request.volumeNumber, request.pageSelection)
+  }, [loadError, loadRijalVolume, loadSource])
 
   // Load a narrator deep link (?source=rijal-khoei&volume=&pages=). Keyed on the
   // param *values* (not the searchParams object) so it fires once per link. No
@@ -350,6 +459,8 @@ export default function ScansStudio() {
   }, [loadRijalVolume, deepLinkSource, deepLinkVolume, deepLinkPages])
 
   const handleChangePdf = useCallback(() => {
+    // The export renders from this document; destroying it mid-export would fail it.
+    if (exportingRef.current) return
     if (!confirmDiscardAnnotations()) return
     loadTokenRef.current++
     loadHandleRef.current?.destroy()
@@ -361,6 +472,7 @@ export default function ScansStudio() {
     setHighlights([])
     setSelectedHighlightId(null)
     setSelectedPages(new Set())
+    setSelectionIsExplicit(false)
     lastSelectedPageRef.current = null
     setLoadError(null)
     setNotice(null)
@@ -386,9 +498,14 @@ export default function ScansStudio() {
   }, [scrollTarget])
 
   const toggleSelectPage = useCallback((n: number, extendRange = false) => {
+    const anchor = lastSelectedPageRef.current
+    // Only picking pages narrows the viewer; unticking one (e.g. a page that
+    // drawing auto-selected) must not restrict prev/next to what is left.
+    if ((extendRange && anchor !== null) || !selectedPagesRef.current.has(n)) {
+      setSelectionIsExplicit(true)
+    }
     setSelectedPages((prev) => {
       const next = new Set(prev)
-      const anchor = lastSelectedPageRef.current
       if (extendRange && anchor !== null) {
         const start = Math.min(anchor, n)
         const end = Math.max(anchor, n)
@@ -422,9 +539,9 @@ export default function ScansStudio() {
   }, [selectedCount])
 
   useEffect(() => {
-    if (selectedCount === 0 || selectedPages.has(currentPage)) return
+    if (!restrictToSelection || selectedPages.has(currentPage)) return
     setCurrentPage(Math.min(...selectedPages))
-  }, [currentPage, selectedCount, selectedPages])
+  }, [currentPage, restrictToSelection, selectedPages])
 
   const openPage = useCallback(
     (n: number, extendRange = false) => {
@@ -432,19 +549,18 @@ export default function ScansStudio() {
         toggleSelectPage(n, true)
         return
       }
-      const hasSelection = selectedPages.size > 0
-      if (hasSelection && !selectedPages.has(n)) {
-        // While pages are selected the viewer shows only those, so opening any
-        // other page adds it to the selection (as drawing on a page does) rather
-        // than being snapped straight back to the first selected page.
+      if (restrictToSelection && !selectedPages.has(n)) {
+        // While the viewer shows only the selected pages, opening any other page
+        // adds it to the selection rather than being snapped straight back to
+        // the first selected page.
         lastSelectedPageRef.current = n
         setSelectedPages((prev) => (prev.has(n) ? prev : new Set(prev).add(n)))
       }
       setCurrentPage(n)
-      setScrollTarget({ page: n, smooth: hasSelection })
+      setScrollTarget({ page: n, smooth: restrictToSelection })
       setSidebarOpen(false)
     },
-    [selectedPages, toggleSelectPage],
+    [restrictToSelection, selectedPages, toggleSelectPage],
   )
 
   const addHighlight = useCallback(
@@ -471,7 +587,9 @@ export default function ScansStudio() {
 
   /** Resolves false only when the export failed (the notice then explains why). */
   const handleExport = useCallback(async (): Promise<boolean> => {
-    if (!docRef.current || selectedPages.size === 0) return true
+    if (!docRef.current || selectedPages.size === 0 || exportingRef.current) return true
+    const token = loadTokenRef.current
+    exportingRef.current = true
     setExporting(true)
     setNotice(null)
     try {
@@ -501,35 +619,36 @@ export default function ScansStudio() {
       })
       return true
     } catch (err) {
+      // The document was replaced mid-export (e.g. a new narrator link loaded);
+      // the failure is expected and there is nothing useful to report.
+      if (loadTokenRef.current !== token) return false
       console.error('Scan export failed', err)
-      setNotice('Export failed. Please try fewer pages or a smaller format.')
+      setNotice(exportFailureMessage(err))
       return false
     } finally {
+      exportingRef.current = false
       setExporting(false)
     }
   }, [selectedPages, highlights, settings, source, numPages])
 
   const visiblePages = useMemo(
-    () =>
-      selectedPages.size > 0 ? Array.from(selectedPages).sort((a, b) => a - b) : [currentPage],
-    [currentPage, selectedPages],
+    () => (restrictToSelection ? Array.from(selectedPages).sort((a, b) => a - b) : [currentPage]),
+    [currentPage, restrictToSelection, selectedPages],
   )
 
   const activeVisibleIndex = visiblePages.indexOf(currentPage)
-  const canPrev = selectedPages.size > 0 ? activeVisibleIndex > 0 : doc !== null && currentPage > 1
-  const canNext =
-    selectedPages.size > 0
-      ? activeVisibleIndex >= 0 && activeVisibleIndex < visiblePages.length - 1
-      : doc !== null && currentPage < numPages
+  const canPrev = restrictToSelection ? activeVisibleIndex > 0 : doc !== null && currentPage > 1
+  const canNext = restrictToSelection
+    ? activeVisibleIndex >= 0 && activeVisibleIndex < visiblePages.length - 1
+    : doc !== null && currentPage < numPages
 
   const stepPage = useCallback(
     (delta: -1 | 1) => {
-      const hasSelection = selectedPages.size > 0
       let target: number
-      if (!hasSelection) {
+      if (!restrictToSelection) {
         target = Math.min(numPages, Math.max(1, currentPage + delta))
       } else {
-        // visiblePages is the sorted selection while one exists.
+        // visiblePages is the sorted selection while the viewer is restricted to it.
         const index = visiblePages.indexOf(currentPage)
         const nextIndex = Math.min(visiblePages.length - 1, Math.max(0, index + delta))
         target = visiblePages[nextIndex] ?? currentPage
@@ -537,9 +656,9 @@ export default function ScansStudio() {
       setCurrentPage(target)
       // Selected pages are all on screen, so glide to the neighbour; a single
       // page view swaps the page, so jump straight to its top.
-      setScrollTarget({ page: target, smooth: hasSelection })
+      setScrollTarget({ page: target, smooth: restrictToSelection })
     },
-    [currentPage, numPages, selectedPages, visiblePages],
+    [currentPage, numPages, restrictToSelection, visiblePages],
   )
 
   const goPrev = useCallback(() => stepPage(-1), [stepPage])
@@ -570,10 +689,6 @@ export default function ScansStudio() {
       ? underlineColor
       : highlightColor
 
-  const selectHighlight = useCallback((id: string | null) => {
-    setSelectedHighlightId(id)
-  }, [])
-
   const updateHighlight = useCallback(
     (id: string, patch: Partial<Pick<Highlight, 'x' | 'y' | 'w' | 'h' | 'color'>>) => {
       setHighlights((current) =>
@@ -588,6 +703,8 @@ export default function ScansStudio() {
     if (nextTool !== 'select') setSelectedHighlightId(null)
   }, [])
 
+  // Picking a colour never switches tools: on touch, the drawing tools claim the
+  // page (touch-action: none), so a silent switch out of select would block scrolling.
   const changeColor = useCallback(
     (color: string) => {
       if (tool === 'select' && selectedHighlightId) {
@@ -596,10 +713,9 @@ export default function ScansStudio() {
         setUnderlineColor(color)
       } else {
         setHighlightColor(color)
-        changeTool('draw')
       }
     },
-    [changeTool, selectedHighlightId, tool, updateHighlight],
+    [selectedHighlightId, tool, updateHighlight],
   )
 
   const imagePdfPath =
@@ -620,6 +736,7 @@ export default function ScansStudio() {
       onUploadPdf={loadUploadedPdf}
       onSelectVolume={loadSource}
       onChangePdf={handleChangePdf}
+      changePdfDisabled={exporting}
       onOpenPage={openPage}
       onToggleSelectPage={toggleSelectPage}
     />
@@ -691,7 +808,23 @@ export default function ScansStudio() {
           {loadError && !loading ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <AlertTriangle className="h-8 w-8 text-destructive" />
-              <p className="max-w-sm text-sm text-foreground-muted">{loadError}</p>
+              <p className="max-w-sm text-sm text-foreground-muted">{loadError.message}</p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {loadError.retry && (
+                  <Button variant="outline" size="sm" onClick={retryLoad}>
+                    <RotateCw /> Try again
+                  </Button>
+                )}
+                {/* Phones hide the picker behind the toolbar menu. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="md:hidden"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <FolderOpen /> Browse PDFs
+                </Button>
+              </div>
             </div>
           ) : loading ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-foreground-muted">
@@ -700,6 +833,7 @@ export default function ScansStudio() {
           ) : doc ? (
             imagePdfPath ? (
               <ScanImageView
+                doc={doc}
                 pdfPath={imagePdfPath}
                 pageNums={visiblePages}
                 activePage={currentPage}
@@ -710,7 +844,7 @@ export default function ScansStudio() {
                 selectedHighlightId={selectedHighlightId}
                 onActivatePage={setCurrentPage}
                 onAddHighlight={addHighlight}
-                onSelectHighlight={selectHighlight}
+                onSelectHighlight={setSelectedHighlightId}
                 onUpdateHighlight={updateHighlight}
                 onDeleteHighlight={deleteHighlight}
               />
@@ -726,7 +860,7 @@ export default function ScansStudio() {
                 selectedHighlightId={selectedHighlightId}
                 onActivatePage={setCurrentPage}
                 onAddHighlight={addHighlight}
-                onSelectHighlight={selectHighlight}
+                onSelectHighlight={setSelectedHighlightId}
                 onUpdateHighlight={updateHighlight}
                 onDeleteHighlight={deleteHighlight}
               />
@@ -740,6 +874,10 @@ export default function ScansStudio() {
                   Choose a book and volume, select pages, highlight what matters, then export.
                 </p>
               </div>
+              {/* Phones hide the picker behind the toolbar menu; desktop shows it beside. */}
+              <Button className="md:hidden" onClick={() => setSidebarOpen(true)}>
+                <FolderOpen /> Browse PDFs
+              </Button>
             </div>
           )}
         </div>

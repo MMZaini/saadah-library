@@ -11,7 +11,7 @@ import {
 } from '@/lib/search-utils'
 import { cn } from '@/lib/utils'
 import { SEARCHABLE_BOOKS, searchContextHasGradings } from '@/lib/books-config'
-import type { ServerSearchFilterCriteria } from '@/lib/use-server-search'
+import { MIN_SEARCH_QUERY_LENGTH, type ServerSearchFilterCriteria } from '@/lib/use-server-search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -33,7 +33,6 @@ interface SearchInterfaceProps {
   searchQuery: string
   searchResults: Hadith[]
   isSearching: boolean
-  onSearch: (query: string) => void
   onClearSearch: () => void
   searchContext?: string
   searchError?: string | null
@@ -92,8 +91,6 @@ export default function SearchInterface({
   searchQuery,
   searchResults,
   isSearching,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  onSearch,
   onClearSearch,
   searchContext = 'all-books',
   searchError = null,
@@ -119,6 +116,22 @@ export default function SearchInterface({
   // Book scope pre-filter (global search only)
   const [scopeBooks, setScopeBooks] = useState<string[]>([])
   const [scopeVolumes, setScopeVolumes] = useState<Record<string, number[]>>({})
+
+  // The [bookSlug] page reuses this instance across books, while the search
+  // hook drops its filter criteria on navigation. Reset the local filter state
+  // when the search scope changes (during render, so no frame shows stale
+  // chips) so the UI can't claim a mode the server request no longer carries.
+  const [lastSearchContext, setLastSearchContext] = useState(searchContext)
+  if (lastSearchContext !== searchContext) {
+    setLastSearchContext(searchContext)
+    setCurrentPage(1)
+    setSelectedGradings(['all'])
+    setSelectedBooks([])
+    setActiveModes(new Set())
+    setScopeBooks([])
+    setScopeVolumes({})
+    setGradingsExpanded(false)
+  }
   const showBookScope = searchContext === 'all-books' || !searchContext
 
   // Only offer the grading filter where graded hadith actually exist: global
@@ -209,8 +222,6 @@ export default function SearchInterface({
       return { ...prev, [bookKey]: next }
     })
   }
-
-  const shouldShowFilters = true
 
   // Derive unique books/volumes from results for filter chips.
   // When all results share the same display name (e.g. all Al-Kāfi volumes),
@@ -326,7 +337,7 @@ export default function SearchInterface({
 
     // Apply grading filters. normalizeArabic folds spelling variants (e.g.
     // Persian-yeh ḍaʿīf) and strips harakat so keywords match reliably.
-    if (shouldShowFilters && showGradingFilter && !selectedGradings.includes('all')) {
+    if (showGradingFilter && !selectedGradings.includes('all')) {
       filtered = filtered.filter((hadith) => {
         const gradingText = normalizeArabic(
           [
@@ -369,7 +380,6 @@ export default function SearchInterface({
     activeModes,
     activeSearchModes,
     searchQuery,
-    shouldShowFilters,
     showGradingFilter,
     showBookScope,
   ])
@@ -392,6 +402,10 @@ export default function SearchInterface({
 
   const trimmedSearchQuery = searchQuery.trim()
   const isFilterOnly = !trimmedSearchQuery
+  // The search hook never sends queries this short, so there are no results to
+  // report; show a hint instead of a misleading "No results".
+  const isTooShort =
+    trimmedSearchQuery.length > 0 && trimmedSearchQuery.length < MIN_SEARCH_QUERY_LENGTH
 
   // Which filter panel sections are actually rendered for this context. Used to
   // show a fallback message when nothing is filterable (e.g. filter-only mode on
@@ -401,7 +415,7 @@ export default function SearchInterface({
   const hasAnyFilterSection =
     showBookScope || showBookPostFilter || showSearchModeSection || showGradingFilter
 
-  if (!trimmedSearchQuery && !showFilters) return null
+  if ((!trimmedSearchQuery || isTooShort) && !showFilters) return null
 
   const contextLabel =
     searchContext === 'al-kafi'
@@ -413,7 +427,7 @@ export default function SearchInterface({
   return (
     <section
       id="search-results"
-      className="hadith-reading-container mx-auto mt-6 max-w-5xl px-4 sm:px-6"
+      className="hadith-reading-container mx-auto mt-6 max-w-5xl scroll-mt-[4.5rem] px-4 sm:px-6"
     >
       {/* ── Header ── */}
       <div className="mb-5 flex items-start justify-between gap-3">
@@ -421,6 +435,8 @@ export default function SearchInterface({
           <h2 className="truncate text-lg font-semibold text-foreground sm:text-xl">
             {isFilterOnly ? (
               <>Filter hadith{contextLabel}</>
+            ) : isTooShort ? (
+              <>Search hadith{contextLabel}</>
             ) : (
               <>
                 Results{contextLabel} for &ldquo;{searchQuery}&rdquo;
@@ -428,7 +444,9 @@ export default function SearchInterface({
             )}
           </h2>
           <p className="mt-1 text-sm text-foreground-muted">
-            {isSearching ? (
+            {isTooShort ? (
+              `Type at least ${MIN_SEARCH_QUERY_LENGTH} characters to search.`
+            ) : isSearching ? (
               <span className="flex items-center gap-1.5">
                 <Loader2 className="h-3 w-3 animate-spin text-accent" />
                 {isFilterOnly ? 'Loading hadith…' : 'Searching…'}
@@ -449,10 +467,13 @@ export default function SearchInterface({
                 {truncated && (
                   <span className="text-foreground-faint">
                     {' '}
-                    — showing the {searchResults.length} best matches
+                    {/* Filter-only results are volume/id ordered, not ranked. */}
+                    {isFilterOnly
+                      ? `— showing the first ${searchResults.length}`
+                      : `— showing the ${searchResults.length} best matches`}
                   </span>
                 )}
-                {filteredResults.length !== searchResults.length && shouldShowFilters && (
+                {filteredResults.length !== searchResults.length && (
                   <span className="text-foreground-faint">
                     {' '}
                     ({filteredResults.length} after filters)
@@ -484,39 +505,37 @@ export default function SearchInterface({
       )}
 
       {/* ── Filter toggle ── */}
-      {shouldShowFilters && (
-        <div className="mb-4 flex items-center gap-2">
-          <Button
-            variant={showFilters ? 'default' : 'outline'}
-            size="sm"
-            className="gap-1.5"
-            onClick={() => setShowFilters(!showFilters)}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Filters
-            {hasActiveFilters() && (
-              <Badge variant="secondary" className="ml-1 h-4 min-w-[16px] px-1 text-[10px]">
-                {selectedGradings.filter((g) => g !== 'all').length +
-                  (searchQuery.trim() ? activeModes.size : 0) +
-                  (showBookScope ? scopeBooks.length : selectedBooks.length)}
-              </Badge>
-            )}
-          </Button>
+      <div className="mb-4 flex items-center gap-2">
+        <Button
+          variant={showFilters ? 'default' : 'outline'}
+          size="sm"
+          className="gap-1.5"
+          onClick={() => setShowFilters(!showFilters)}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Filters
           {hasActiveFilters() && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-xs text-foreground-muted"
-              onClick={clearAllFilters}
-            >
-              Clear all
-            </Button>
+            <Badge variant="secondary" className="ml-1 h-4 min-w-[16px] px-1 text-[10px]">
+              {selectedGradings.filter((g) => g !== 'all').length +
+                (searchQuery.trim() ? activeModes.size : 0) +
+                (showBookScope ? scopeBooks.length : selectedBooks.length)}
+            </Badge>
           )}
-        </div>
-      )}
+        </Button>
+        {hasActiveFilters() && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs text-foreground-muted"
+            onClick={clearAllFilters}
+          >
+            Clear all
+          </Button>
+        )}
+      </div>
 
       {/* ── Filter panel ── */}
-      {showFilters && shouldShowFilters && (
+      {showFilters && (
         <div className="mb-5 rounded-lg border border-border bg-surface-1 p-4 sm:p-5">
           {/* Book scope selector (global search) */}
           {showBookScope && (
@@ -534,6 +553,8 @@ export default function SearchInterface({
                     return (
                       <button
                         key={book.key}
+                        type="button"
+                        aria-pressed={isActive}
                         onClick={() => toggleScopeBook(book.key)}
                         className={cn(
                           'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1',
@@ -566,6 +587,8 @@ export default function SearchInterface({
                           return (
                             <button
                               key={volNum}
+                              type="button"
+                              aria-pressed={isVolumeActive}
                               onClick={() => toggleScopeVolume(bookKey, volNum)}
                               className={cn(
                                 'rounded border px-2 py-1 text-[11px] font-medium transition-colors sm:px-1.5 sm:py-0.5',
@@ -598,6 +621,8 @@ export default function SearchInterface({
                   return (
                     <button
                       key={b.id}
+                      type="button"
+                      aria-pressed={active}
                       onClick={() =>
                         setSelectedBooks((prev) =>
                           active ? prev.filter((id) => id !== b.id) : [...prev, b.id],
@@ -633,6 +658,8 @@ export default function SearchInterface({
                     return (
                       <button
                         key={mode.key}
+                        type="button"
+                        aria-pressed={isActive}
                         onClick={() =>
                           setActiveModes((prev) => {
                             const next = new Set(prev)
@@ -704,6 +731,8 @@ export default function SearchInterface({
                   return (
                     <button
                       key={opt.value}
+                      type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         // "All" only resets the grading selection — never the
                         // book scope or search modes chosen alongside it.
@@ -746,6 +775,8 @@ export default function SearchInterface({
                       <Badge key={g} variant="outline" className="gap-1 pr-1">
                         {opt.label}
                         <button
+                          type="button"
+                          aria-label={`Remove filter ${opt.label}`}
                           onClick={() => handleGradingChange(g, false)}
                           className="rounded-full p-0.5 hover:bg-surface-2"
                         >
@@ -768,6 +799,8 @@ export default function SearchInterface({
                           {book.displayName}
                           {volLabel}
                           <button
+                            type="button"
+                            aria-label={`Remove filter ${book.displayName}`}
                             onClick={() => toggleScopeBook(bookKey)}
                             className="rounded-full p-0.5 hover:bg-surface-2"
                           >
@@ -782,6 +815,8 @@ export default function SearchInterface({
                         <Badge key={bid} variant="outline" className="gap-1 pr-1">
                           {b.name}
                           <button
+                            type="button"
+                            aria-label={`Remove filter ${b.name}`}
                             onClick={() =>
                               setSelectedBooks((prev) => prev.filter((id) => id !== bid))
                             }
@@ -798,6 +833,8 @@ export default function SearchInterface({
                     <Badge key={modeKey} variant="outline" className="gap-1 pr-1">
                       {mode.label}
                       <button
+                        type="button"
+                        aria-label={`Remove filter ${mode.label}`}
                         onClick={() =>
                           setActiveModes((prev) => {
                             const next = new Set(prev)
@@ -841,22 +878,26 @@ export default function SearchInterface({
               <Search className="h-5 w-5 text-foreground-faint" />
             </div>
             <h3 className="text-base font-medium text-foreground">
-              {isFilterOnly && !hasActiveFilters()
-                ? 'Choose filters'
-                : searchResults.length === 0
-                  ? isFilterOnly
-                    ? 'No Hadith Match Filters'
-                    : 'No Results Found'
-                  : 'No Results Match Filters'}
+              {isTooShort
+                ? 'Keep typing'
+                : isFilterOnly && !hasActiveFilters()
+                  ? 'Choose filters'
+                  : searchResults.length === 0
+                    ? isFilterOnly
+                      ? 'No Hadith Match Filters'
+                      : 'No Results Found'
+                    : 'No Results Match Filters'}
             </h3>
             <p className="mt-1 text-sm text-foreground-muted">
-              {isFilterOnly && !hasActiveFilters()
-                ? 'Select a grading or narrow the search scope to start.'
-                : searchResults.length === 0
-                  ? isFilterOnly
-                    ? 'Try adjusting your filters'
-                    : `No hadith found for "${searchQuery}"${contextLabel}`
-                  : 'Try adjusting your filters'}
+              {isTooShort
+                ? `Enter at least ${MIN_SEARCH_QUERY_LENGTH} characters to search.`
+                : isFilterOnly && !hasActiveFilters()
+                  ? 'Select a grading or narrow the search scope to start.'
+                  : searchResults.length === 0
+                    ? isFilterOnly
+                      ? 'Try adjusting your filters'
+                      : `No hadith found for "${searchQuery}"${contextLabel}`
+                    : 'Try adjusting your filters'}
             </p>
             {hasActiveFilters() && (
               <Button variant="outline" size="sm" className="mt-3" onClick={clearAllFilters}>
@@ -876,6 +917,7 @@ export default function SearchInterface({
               size="sm"
               disabled={currentPage === 1}
               onClick={() => goToPage(currentPage - 1)}
+              aria-label="Previous page"
               className="gap-1"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -902,6 +944,8 @@ export default function SearchInterface({
                       Math.abs(p - currentPage) > 1 && 'hidden sm:inline-flex',
                     )}
                     onClick={() => goToPage(p)}
+                    aria-label={`Page ${p}`}
+                    aria-current={currentPage === p ? 'page' : undefined}
                   >
                     {p}
                   </Button>
@@ -914,6 +958,7 @@ export default function SearchInterface({
               size="sm"
               disabled={currentPage === totalPages}
               onClick={() => goToPage(currentPage + 1)}
+              aria-label="Next page"
               className="gap-1"
             >
               <span className="hidden sm:inline">Next</span>

@@ -1,27 +1,20 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
-import { bookApi, Hadith } from '@/lib/api'
-import { fetchBookStructure, fetchMultiVolumeStructure } from '@/lib/book-structure'
+import { useMemo, useState } from 'react'
 import HadithCard from '@/components/HadithCard'
-import { Book, ChevronDown, ChevronRight, ChevronLeft } from 'lucide-react'
+import { Book, BookOpen, ChevronDown, ChevronRight, ChevronLeft } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { countChapters, isGenericCategory, type BrowseCategory } from '@/lib/browse-structure'
+import { useChapterTree } from '@/lib/use-chapter-tree'
+import { useIncrementalList } from '@/lib/use-incremental-list'
 import { cn, pluralize } from '@/lib/utils'
-import { makeVolumeOptions, getVolumeLabelForValue } from '@/lib/volume-utils'
-import type { SelectedVolume } from '@/lib/volume-utils'
-import { BookConfig } from '@/lib/books-config'
-
-interface ChapterSummaryData {
-  chapter: string
-  chapterInCategoryId: number
-  hadithCount: number
-}
-
-interface CategorySummaryData {
-  category: string
-  categoryId: string
-  chapters: Record<string, ChapterSummaryData>
-  totalHadiths: number
-}
+import {
+  makeVolumeOptions,
+  getVolumeLabelForValue,
+  parseVolumeValue,
+  type SelectedVolume,
+} from '@/lib/volume-utils'
+import type { BookConfig } from '@/lib/books-config'
 
 interface GenericBookBrowserProps {
   bookId: string
@@ -29,19 +22,8 @@ interface GenericBookBrowserProps {
   className?: string
   selectedVolume?: SelectedVolume
   onSelectedVolumeChange?: (volume: SelectedVolume) => void
-}
-
-const GENERIC_CATEGORY_NAMES = new Set(['content', 'uncategorized', 'no category'])
-
-function normalizeCategoryName(value: string) {
-  return value.toLowerCase().trim().replace(/\s+/g, ' ')
-}
-
-function isGenericCategory(categoryKey: string, category: CategorySummaryData) {
-  return (
-    GENERIC_CATEGORY_NAMES.has(normalizeCategoryName(categoryKey)) ||
-    GENERIC_CATEGORY_NAMES.has(normalizeCategoryName(category.category))
-  )
+  /** Remembers open categories per book (the page's browse-state key). */
+  persistKey?: string
 }
 
 export default function GenericBookBrowser({
@@ -50,6 +32,7 @@ export default function GenericBookBrowser({
   className,
   selectedVolume: selectedVolumeProp,
   onSelectedVolumeChange,
+  persistKey,
 }: GenericBookBrowserProps) {
   const [internalSelectedVolume, setInternalSelectedVolume] = useState<SelectedVolume>(() => {
     if (bookConfig?.hasMultipleVolumes) return bookConfig?.volumes?.[0] || 'all'
@@ -57,23 +40,39 @@ export default function GenericBookBrowser({
   })
   const selectedVolume = selectedVolumeProp ?? internalSelectedVolume
 
-  const [volumeSummary, setVolumeSummary] = useState<Record<string, CategorySummaryData>>({})
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set())
-  const [selectedChapter, setSelectedChapter] = useState<{
-    category: string
-    chapter: string
-    categoryId: string
-    chapterId: number
-  } | null>(null)
-  const [chapterHadiths, setChapterHadiths] = useState<Hadith[]>([])
-  const [loading, setLoading] = useState(false)
-  const [loadingChapter, setLoadingChapter] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const volumesList = useMemo(
+    () => (bookConfig?.hasMultipleVolumes ? (bookConfig.volumes ?? []) : [bookId]),
+    [bookConfig, bookId],
+  )
+  const targetVolumeIds = useMemo(
+    () => (selectedVolume === 'all' ? volumesList : [String(selectedVolume)]),
+    [selectedVolume, volumesList],
+  )
+  const {
+    structure,
+    loading,
+    error,
+    expandedCategories,
+    toggleCategory,
+    selection,
+    selectedCategory,
+    selectedChapter,
+    selectChapter,
+    clearSelection,
+    chapterHadiths,
+    loadingChapter,
+    chapterError,
+  } = useChapterTree(
+    targetVolumeIds,
+    persistKey ? { key: persistKey, volume: selectedVolume } : undefined,
+  )
+  const { visibleItems, hasMore, remainingCount, sentinelRef, showAll } =
+    useIncrementalList(chapterHadiths)
 
-  const volumesList = bookConfig?.hasMultipleVolumes ? bookConfig.volumes : [bookId]
   const volumeOptions = makeVolumeOptions(volumesList)
   const displayTitle = bookConfig?.englishName || bookId
-  const categoryEntries = useMemo(() => Object.entries(volumeSummary), [volumeSummary])
+  const categoryEntries = useMemo(() => Object.entries(structure), [structure])
+  const hasStructure = categoryEntries.length > 0
   const singleGenericCategoryEntry =
     categoryEntries.length === 1 && isGenericCategory(categoryEntries[0][0], categoryEntries[0][1])
       ? categoryEntries[0]
@@ -84,212 +83,65 @@ export default function GenericBookBrowser({
     [categoryEntries],
   )
   const totalChapterCount = useMemo(
-    () =>
-      categoryEntries.reduce(
-        (total, [, category]) => total + Object.keys(category.chapters).length,
-        0,
-      ),
+    () => categoryEntries.reduce((total, [, category]) => total + countChapters(category), 0),
     [categoryEntries],
   )
 
-  useEffect(() => {
-    const loadVolumeSummary = async () => {
-      setLoading(true)
-      setError(null)
-      setExpandedCategories(new Set())
-      setSelectedChapter(null)
-      setChapterHadiths([])
-
-      try {
-        let summary: Record<string, CategorySummaryData> | null = null
-
-        if (selectedVolume === 'all') {
-          const vols = (volumesList || []).map(String)
-          // Try lightweight structure API
-          const structureResult = await fetchMultiVolumeStructure(vols)
-
-          if (structureResult && Object.keys(structureResult).length > 0) {
-            // For "all volumes" mode, re-key categories with volume numbers
-            summary = {}
-            // The server returns a merged structure; for GenericBookBrowser's
-            // "all" mode the old code appended " (Vol N)" to categories.
-            // Since the server merges all volumes together, the categories are
-            // already flat. We use them as-is here (same end result when all
-            // volumes share distinct category names).
-            summary = structureResult as Record<string, CategorySummaryData>
-          }
-
-          if (!summary || Object.keys(summary).length === 0) {
-            // Fallback: download full hadiths
-            summary = {}
-            const promises = vols.map(async (vol: string) => {
-              const hadiths = await bookApi.getBookHadiths(vol)
-              return { volume: vol, hadiths }
-            })
-            const results = await Promise.all(promises)
-            results.forEach(({ volume, hadiths }) => {
-              const volNum = (String(volume).match(/-Volume-(\d+)-/) || [])[1] || ''
-              hadiths.forEach((hadith: Hadith) => {
-                const categoryKey = `${hadith.category || 'Uncategorized'}${volNum ? ` (Vol ${volNum})` : ''}`
-                const chapterKey = hadith.chapter || 'No Chapter'
-                if (!summary![categoryKey]) {
-                  summary![categoryKey] = {
-                    category: categoryKey,
-                    categoryId: hadith.categoryId || '',
-                    chapters: {},
-                    totalHadiths: 0,
-                  }
-                }
-                if (!summary![categoryKey].chapters[chapterKey]) {
-                  summary![categoryKey].chapters[chapterKey] = {
-                    chapter: chapterKey,
-                    chapterInCategoryId: hadith.chapterInCategoryId || 0,
-                    hadithCount: 0,
-                  }
-                }
-                summary![categoryKey].chapters[chapterKey].hadithCount++
-                summary![categoryKey].totalHadiths++
-              })
-            })
-          }
-        } else {
-          // Single volume
-          const selectedVolumeId = String(selectedVolume)
-          const structureResult = await fetchBookStructure(selectedVolumeId)
-
-          if (structureResult && Object.keys(structureResult).length > 0) {
-            summary = structureResult as Record<string, CategorySummaryData>
-          }
-
-          if (!summary || Object.keys(summary).length === 0) {
-            // Fallback: download full hadiths
-            summary = {}
-            const hadiths = await bookApi.getBookHadiths(selectedVolumeId)
-            hadiths.forEach((hadith: Hadith) => {
-              const categoryKey = hadith.category || 'Uncategorized'
-              const chapterKey = hadith.chapter || 'No Chapter'
-              if (!summary![categoryKey]) {
-                summary![categoryKey] = {
-                  category: categoryKey,
-                  categoryId: hadith.categoryId || '',
-                  chapters: {},
-                  totalHadiths: 0,
-                }
-              }
-              if (!summary![categoryKey].chapters[chapterKey]) {
-                summary![categoryKey].chapters[chapterKey] = {
-                  chapter: chapterKey,
-                  chapterInCategoryId: hadith.chapterInCategoryId || 0,
-                  hadithCount: 0,
-                }
-              }
-              summary![categoryKey].chapters[chapterKey].hadithCount++
-              summary![categoryKey].totalHadiths++
-            })
-          }
-        }
-
-        setVolumeSummary(summary)
-      } catch (err) {
-        console.warn('Failed to load book structure:', err)
-        setError('Failed to load book structure')
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    loadVolumeSummary()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedVolume, bookId, bookConfig])
-
-  const toggleCategory = (categoryKey: string) => {
-    setExpandedCategories((prev) => {
-      const newSet = new Set(prev)
-      if (newSet.has(categoryKey)) newSet.delete(categoryKey)
-      else newSet.add(categoryKey)
-      return newSet
-    })
-  }
-
-  const loadChapterHadiths = async (
-    categoryId: string,
-    chapterId: number,
-    category: string,
-    chapter: string,
-  ) => {
-    setLoadingChapter(true)
-    setSelectedChapter({ category, chapter, categoryId, chapterId })
-
-    try {
-      let hadiths: Hadith[] = []
-
-      if (selectedVolume === 'all') {
-        const promises = (volumesList || []).map(async (vol: string) => {
-          const volHadiths = await bookApi.getBookHadiths(vol)
-          return volHadiths.filter(
-            (h) => h.categoryId === categoryId && h.chapterInCategoryId === chapterId,
-          )
-        })
-        const results = await Promise.all(promises)
-        hadiths = results.flat()
-      } else {
-        hadiths = await bookApi.getChapterHadiths(String(selectedVolume), categoryId, chapterId)
-      }
-
-      const sorted = hadiths.sort((a, b) => a.id - b.id)
-      setChapterHadiths(sorted)
-    } catch (err) {
-      console.warn('Failed to load chapter hadiths:', err)
-      setChapterHadiths([])
-    } finally {
-      setLoadingChapter(false)
-    }
-  }
-
-  const selectChapter = (
-    category: string,
-    chapter: string,
-    categoryId: string,
-    chapterId: number,
-  ) => {
-    setSelectedChapter({ category, chapter, categoryId, chapterId })
-    loadChapterHadiths(categoryId, chapterId, category, chapter)
-  }
-
-  const handleVolumeSelect = (rawValue: string | number) => {
-    const raw = String(rawValue)
-    const value = raw === 'all' ? 'all' : isNaN(Number(raw)) ? raw : String(raw)
+  const handleVolumeSelect = (raw: string) => {
+    const value = parseVolumeValue(raw)
     if (selectedVolumeProp === undefined) setInternalSelectedVolume(value)
     onSelectedVolumeChange?.(value)
   }
+
+  const renderChapterButtons = (categoryKey: string, category: BrowseCategory) =>
+    Object.entries(category.chapters).map(([chapterKey, chapterInfo]) => {
+      const isSelected =
+        selection?.categoryKey === categoryKey && selection.chapterKey === chapterKey
+      return (
+        <button
+          type="button"
+          key={chapterKey}
+          onClick={() => selectChapter(categoryKey, chapterKey)}
+          aria-current={isSelected ? 'true' : undefined}
+          className={cn(
+            'w-full rounded border border-transparent p-2 text-left text-sm transition-colors',
+            isSelected
+              ? 'border-accent/25 bg-accent/10 text-foreground'
+              : 'text-foreground-muted hover:bg-surface-2',
+          )}
+        >
+          <div className="leading-tight">{chapterInfo.chapter}</div>
+          <div className="mt-1 text-xs text-foreground-faint">
+            {pluralize(chapterInfo.hadithCount, 'hadith')}
+          </div>
+        </button>
+      )
+    })
+
+  // The selected chapter's own volume (in "All Volumes" it may be any of them).
+  const selectedChapterVolumeLabel = selectedChapter?.bookId
+    ? getVolumeLabelForValue(volumesList, selectedChapter.bookId)
+    : selectedVolume === 'all'
+      ? 'All Volumes'
+      : getVolumeLabelForValue(volumesList, selectedVolume)
 
   return (
     <div className={cn('space-y-6', className)}>
       <div className="rounded-xl border border-border bg-surface-1 p-6">
         <div className="mb-4 flex items-center gap-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface-2">
-            <svg
-              className="h-5 w-5 text-foreground-muted"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.746 0 3.332.477 4.5 1.253v13C19.832 18.477 18.246 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-              />
-            </svg>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-2">
+            <BookOpen className="h-5 w-5 text-foreground-muted" aria-hidden />
           </div>
           <div>
-            <h3 className="text-primary mb-1 text-lg font-bold">
+            <h3 className="mb-1 text-lg font-bold text-foreground">
               {showDirectChapterList ? `${displayTitle} Chapters` : `${displayTitle} Chapter Tree`}
             </h3>
-            <p className="text-secondary text-sm">
+            <p className="text-sm text-foreground-muted">
               {showDirectChapterList
                 ? 'This section has no separate book headings, so chapters are listed directly.'
-                : `Browse ${displayTitle} volumes individually or view the complete collection structure`}
+                : volumesList.length > 1
+                  ? `Browse ${displayTitle} volumes individually or view the complete collection structure`
+                  : `Browse the categories of ${displayTitle} and read any chapter.`}
             </p>
           </div>
         </div>
@@ -299,67 +151,60 @@ export default function GenericBookBrowser({
             {volumeOptions.length > 1 ? (
               <div className="relative">
                 <select
+                  aria-label="Volume"
+                  aria-busy={loading}
                   value={String(selectedVolume)}
                   onChange={(e) => handleVolumeSelect(e.target.value)}
-                  disabled={loading}
                   className={cn(
-                    'border-theme bg-card appearance-none border',
-                    'text-primary rounded-xl px-4 py-3 pr-12 text-lg font-semibold',
+                    'appearance-none border border-border bg-surface-1',
+                    'rounded-xl px-4 py-3 pr-12 text-lg font-semibold text-foreground',
                     'hover:shadow-medium shadow-soft transition-all duration-200',
-                    'focus:border-zinc-600 focus:outline-none focus:ring-2 focus:ring-zinc-600/20',
-                    'min-w-[200px] max-w-[300px] cursor-pointer hover:border-zinc-600/50',
-                    loading && 'cursor-not-allowed opacity-50',
+                    'focus:border-foreground-faint focus:outline-none focus:ring-2 focus:ring-foreground-faint/20',
+                    'min-w-[200px] max-w-[300px] cursor-pointer hover:border-foreground-faint/50',
                   )}
                 >
                   {volumeOptions.map((option) => (
-                    <option key={String(option.value)} value={option.value}>
+                    <option key={String(option.value)} value={String(option.value)}>
                       {option.label}
                     </option>
                   ))}
                 </select>
 
                 <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3">
-                  <svg
-                    className="text-secondary h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M19 9l-7 7-7-7"
-                    />
-                  </svg>
+                  <ChevronDown className="h-5 w-5 text-foreground-muted" aria-hidden />
                 </div>
               </div>
             ) : (
-              <div className="text-sm font-semibold">
+              <div className="text-sm font-semibold text-foreground">
                 {getVolumeLabelForValue(volumesList, volumeOptions[0]?.value)}
               </div>
             )}
           </div>
 
-          {!loading && totalHadithsCount > 0 && (
-            <div className="border-theme flex flex-wrap items-center gap-4 border-t pt-4">
+          {totalHadithsCount > 0 && (
+            <div
+              className={cn(
+                'flex flex-wrap items-center gap-4 border-t border-border pt-4 transition-opacity sm:border-t-0 sm:pt-0',
+                loading && 'opacity-60',
+              )}
+            >
               <div className="flex items-center gap-2">
-                <div className="shadow-soft h-3 w-3 rounded-full bg-green-500"></div>
-                <span className="text-primary text-sm font-semibold">
+                <div className="h-3 w-3 rounded-full bg-accent"></div>
+                <span className="text-sm font-semibold text-foreground">
                   {pluralize(totalHadithsCount, 'hadith')}
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="shadow-soft h-3 w-3 rounded-full bg-blue-500"></div>
-                <span className="text-primary text-sm font-semibold">
+                <div className="h-3 w-3 rounded-full bg-foreground-faint"></div>
+                <span className="text-sm font-semibold text-foreground">
                   {showDirectChapterList
                     ? pluralize(totalChapterCount, 'chapter')
                     : pluralize(categoryEntries.length, 'category', 'categories')}
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <div className="shadow-soft h-3 w-3 rounded-full bg-purple-500"></div>
-                <span className="text-primary text-sm font-semibold">
+                <div className="h-3 w-3 rounded-full bg-foreground-faint"></div>
+                <span className="text-sm font-semibold text-foreground">
                   {selectedVolume === 'all'
                     ? 'All Volumes'
                     : getVolumeLabelForValue(volumesList, selectedVolume)}
@@ -369,18 +214,20 @@ export default function GenericBookBrowser({
           )}
         </div>
 
-        <p className="text-secondary mt-4 text-sm">
+        <p className="mt-4 text-sm text-foreground-muted">
           {showDirectChapterList
             ? 'Select any chapter to view its hadiths.'
             : 'Browse the complete structure of the selected book. Click on categories to expand them and view chapters. Click on any chapter to read all hadiths in that chapter.'}
         </p>
       </div>
 
-      {loading && (
-        <div className="border-theme bg-card shadow-soft rounded-xl border p-12">
+      {/* Loading — only before there's a tree; a volume switch keeps the
+          previous one on screen (dimmed). */}
+      {loading && !hasStructure && (
+        <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-12">
           <div className="flex items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
-            <span className="text-muted ml-3">Loading book structure...</span>
+            <span className="ml-3 text-foreground-muted">Loading book structure...</span>
           </div>
         </div>
       )}
@@ -391,14 +238,28 @@ export default function GenericBookBrowser({
         </div>
       )}
 
-      {!loading && !error && Object.keys(volumeSummary).length > 0 && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6">
+      {!loading && !error && !hasStructure && (
+        <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-12 text-center">
+          <Book className="mx-auto mb-4 h-12 w-12 text-foreground-faint" />
+          <h4 className="mb-2 text-lg font-medium text-foreground">No chapters found</h4>
+          <p className="text-foreground-muted">This selection doesn&apos;t contain any chapters.</p>
+        </div>
+      )}
+
+      {!error && hasStructure && (
+        <div
+          aria-busy={loading}
+          className={cn(
+            'grid grid-cols-1 gap-4 transition-opacity lg:grid-cols-3 lg:gap-6',
+            loading && 'pointer-events-none opacity-60',
+          )}
+        >
           {/* Chapter Navigation — on mobile this swaps out for the hadith panel
               once a chapter is picked (see the back button below). */}
-          <div className={cn('lg:col-span-1', selectedChapter && 'hidden lg:block')}>
-            <div className="border-theme bg-card shadow-soft overflow-x-visible rounded-xl border lg:max-h-[80vh] lg:overflow-y-auto">
-              <div className="border-theme bg-card z-10 border-b p-3 sm:p-4 lg:sticky lg:top-0">
-                <h4 className="text-primary text-sm font-semibold sm:text-base">
+          <div className={cn('lg:col-span-1', selection && 'hidden lg:block')}>
+            <div className="shadow-soft overflow-x-visible rounded-xl border border-border bg-surface-1 lg:max-h-[80vh] lg:overflow-y-auto">
+              <div className="z-10 border-b border-border bg-surface-1 p-3 sm:p-4 lg:sticky lg:top-0">
+                <h4 className="text-sm font-semibold text-foreground sm:text-base">
                   <span className="sm:hidden">
                     {showDirectChapterList ? 'Chapters' : 'Categories'}
                   </span>
@@ -406,7 +267,7 @@ export default function GenericBookBrowser({
                     {showDirectChapterList ? 'Chapters' : 'Categories & Chapters'}
                   </span>
                 </h4>
-                <p className="text-muted mt-1 hidden text-xs sm:block">
+                <p className="mt-1 hidden text-xs text-foreground-faint sm:block">
                   {showDirectChapterList
                     ? 'Select a chapter to read'
                     : 'Click to expand categories'}
@@ -414,107 +275,63 @@ export default function GenericBookBrowser({
               </div>
 
               <div className="p-1 sm:p-2">
-                {showDirectChapterList && singleGenericCategoryEntry
-                  ? Object.entries(singleGenericCategoryEntry[1].chapters).map(
-                      ([chapterKey, chapterInfo]: [string, ChapterSummaryData]) => (
+                {showDirectChapterList && singleGenericCategoryEntry ? (
+                  <div className="space-y-1 sm:space-y-2">
+                    {renderChapterButtons(
+                      singleGenericCategoryEntry[0],
+                      singleGenericCategoryEntry[1],
+                    )}
+                  </div>
+                ) : (
+                  categoryEntries.map(([categoryKey, categoryInfo]) => {
+                    const expanded = expandedCategories.has(categoryKey)
+                    return (
+                      <div key={categoryKey} className="mb-1 sm:mb-2">
+                        {/* Category Header */}
                         <button
-                          key={`${singleGenericCategoryEntry[0]}-${chapterKey}`}
-                          onClick={() =>
-                            selectChapter(
-                              displayTitle,
-                              chapterInfo.chapter,
-                              singleGenericCategoryEntry[1].categoryId,
-                              chapterInfo.chapterInCategoryId,
-                            )
-                          }
-                          className={cn(
-                            'mb-1 w-full rounded border border-transparent p-2 text-left text-sm transition-colors sm:mb-2',
-                            selectedChapter?.category === displayTitle &&
-                              selectedChapter?.chapter === chapterInfo.chapter
-                              ? 'border-accent/25 bg-accent/10 text-foreground'
-                              : 'hover:bg-card-hover text-secondary',
-                          )}
+                          type="button"
+                          onClick={() => toggleCategory(categoryKey)}
+                          aria-expanded={expanded}
+                          className="flex w-full items-center gap-2 rounded-lg p-2 text-left transition-colors hover:bg-surface-2 active:bg-surface-2 sm:p-3"
                         >
-                          <div className="leading-tight">{chapterInfo.chapter}</div>
-                          <div className="text-muted mt-1 text-xs">
-                            {pluralize(chapterInfo.hadithCount, 'hadith')}
+                          {expanded ? (
+                            <ChevronDown className="h-4 w-4 flex-shrink-0 text-foreground-faint" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 flex-shrink-0 text-foreground-faint" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium leading-tight text-foreground">
+                              {categoryInfo.category}
+                            </div>
+                            <div className="mt-1 text-xs text-foreground-faint">
+                              {pluralize(categoryInfo.totalHadiths, 'hadith')} •{' '}
+                              {pluralize(countChapters(categoryInfo), 'chapter')}
+                            </div>
                           </div>
                         </button>
-                      ),
-                    )
-                  : categoryEntries.map(
-                      ([categoryKey, categoryInfo]: [string, CategorySummaryData]) => (
-                        <div key={categoryKey} className="mb-1 sm:mb-2">
-                          {/* Category Header */}
-                          <button
-                            onClick={() => toggleCategory(categoryKey)}
-                            className="hover:bg-card-hover active:bg-card-hover flex w-full items-center gap-2 rounded-lg p-2 text-left transition-colors sm:p-3"
-                          >
-                            {expandedCategories.has(categoryKey) ? (
-                              <ChevronDown className="text-muted h-4 w-4 flex-shrink-0" />
-                            ) : (
-                              <ChevronRight className="text-muted h-4 w-4 flex-shrink-0" />
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="text-primary text-sm font-medium leading-tight">
-                                {categoryInfo.category}
-                              </div>
-                              <div className="text-muted mt-1 text-xs">
-                                {pluralize(categoryInfo.totalHadiths, 'hadith')} •{' '}
-                                {pluralize(Object.keys(categoryInfo.chapters).length, 'chapter')}
-                              </div>
-                            </div>
-                          </button>
 
-                          {/* Chapters */}
-                          {expandedCategories.has(categoryKey) && (
-                            <div className="ml-6 mt-1 space-y-1">
-                              {Object.entries(categoryInfo.chapters).map(
-                                ([chapterKey, chapterInfo]: [string, ChapterSummaryData]) => (
-                                  <button
-                                    key={`${categoryKey}-${chapterKey}`}
-                                    onClick={() =>
-                                      selectChapter(
-                                        categoryInfo.category,
-                                        chapterInfo.chapter,
-                                        categoryInfo.categoryId,
-                                        chapterInfo.chapterInCategoryId,
-                                      )
-                                    }
-                                    className={cn(
-                                      'w-full rounded border border-transparent p-2 text-left text-sm transition-colors',
-                                      selectedChapter?.category === categoryInfo.category &&
-                                        selectedChapter?.chapter === chapterInfo.chapter
-                                        ? 'border-accent/25 bg-accent/10 text-foreground'
-                                        : 'hover:bg-card-hover text-secondary',
-                                    )}
-                                  >
-                                    <div className="leading-tight">{chapterInfo.chapter}</div>
-                                    <div className="text-muted mt-1 text-xs">
-                                      {pluralize(chapterInfo.hadithCount, 'hadith')}
-                                    </div>
-                                  </button>
-                                ),
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ),
-                    )}
+                        {/* Chapters */}
+                        {expanded && (
+                          <div className="ml-6 mt-1 space-y-1">
+                            {renderChapterButtons(categoryKey, categoryInfo)}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
               </div>
             </div>
           </div>
 
           {/* Hadith Display */}
-          <div className={cn('lg:col-span-2', !selectedChapter && 'hidden lg:block')}>
-            {selectedChapter ? (
+          <div className={cn('lg:col-span-2', !selection && 'hidden lg:block')}>
+            {selection && selectedCategory && selectedChapter ? (
               <div className="space-y-4">
                 {/* Back to the chapter list (mobile only — desktop keeps both panes). */}
                 <button
-                  onClick={() => {
-                    setSelectedChapter(null)
-                    setChapterHadiths([])
-                  }}
+                  type="button"
+                  onClick={clearSelection}
                   className="flex items-center gap-1.5 text-sm font-medium text-foreground-muted transition-colors hover:text-foreground lg:hidden"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -523,29 +340,29 @@ export default function GenericBookBrowser({
 
                 {/* Chapter Header */}
                 <div className="mb-8 rounded-xl border border-border bg-surface-1 p-6">
-                  <div className="flex items-center justify-between">
-                    <div>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
                       <h2 className="mb-2 text-2xl font-bold text-foreground">
-                        {selectedChapter.category}
+                        {showDirectChapterList ? displayTitle : selectedCategory.category}
                       </h2>
                       <p className="mb-3 font-medium text-foreground-muted">
                         {selectedChapter.chapter}
                       </p>
-                      <div className="flex items-center gap-3 text-sm">
+                      <div className="flex flex-wrap items-center gap-3 text-sm">
                         <span className="rounded-full bg-surface-2 px-3 py-1.5 font-medium text-foreground">
-                          {selectedVolume === 'all'
-                            ? 'All Volumes'
-                            : getVolumeLabelForValue(volumesList, selectedVolume)}
+                          {selectedChapterVolumeLabel}
                         </span>
-                        <span className="rounded-full bg-surface-2 px-3 py-1.5 font-medium text-foreground">
-                          {chapterHadiths.length}{' '}
-                          {chapterHadiths.length === 1 ? 'Hadith' : 'Hadiths'}
-                        </span>
+                        {!loadingChapter && !chapterError && (
+                          <span className="rounded-full bg-surface-2 px-3 py-1.5 font-medium text-foreground">
+                            {chapterHadiths.length}{' '}
+                            {chapterHadiths.length === 1 ? 'Hadith' : 'Hadiths'}
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     {loadingChapter && (
-                      <div className="flex items-center gap-2 text-sm text-foreground-muted">
+                      <div className="flex shrink-0 items-center gap-2 text-sm text-foreground-muted">
                         <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
                         Loading hadiths...
                       </div>
@@ -556,38 +373,55 @@ export default function GenericBookBrowser({
                 {/* Hadiths */}
                 <div className="space-y-6 overflow-x-visible lg:max-h-[80vh] lg:overflow-y-auto">
                   {loadingChapter ? (
-                    <div className="border-theme bg-card shadow-soft rounded-xl border p-12 text-center">
+                    <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-12 text-center">
                       <div className="mx-auto mb-4 h-8 w-8 animate-spin rounded-full border-b-2 border-foreground-muted"></div>
-                      <p className="text-muted">Loading chapter hadiths...</p>
+                      <p className="text-foreground-faint">Loading chapter hadiths...</p>
+                    </div>
+                  ) : chapterError ? (
+                    <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4">
+                      <p className="text-sm text-destructive">{chapterError}</p>
                     </div>
                   ) : chapterHadiths.length > 0 ? (
-                    chapterHadiths.map((hadith, idx) => (
-                      <HadithCard
-                        key={hadith._id ?? `${hadith.bookId ?? bookId}-${hadith.id ?? idx}`}
-                        hadith={hadith}
-                        position={idx + 1}
-                        positionLabel={`Hadith ${idx + 1} in this chapter`}
-                      />
-                    ))
+                    <>
+                      {visibleItems.map((hadith, idx) => (
+                        <HadithCard
+                          key={hadith._id ?? `${hadith.bookId ?? bookId}-${hadith.id ?? idx}`}
+                          hadith={hadith}
+                          position={idx + 1}
+                          positionLabel={`Hadith ${idx + 1} in this chapter`}
+                        />
+                      ))}
+                      {hasMore && (
+                        <div ref={sentinelRef} className="flex justify-center py-6">
+                          <Button variant="outline" size="sm" onClick={showAll}>
+                            Show all ({remainingCount} more)
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   ) : (
-                    <div className="border-theme bg-card shadow-soft rounded-xl border p-8 text-center">
-                      <p className="text-muted">No hadiths found in this chapter.</p>
+                    <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-8 text-center">
+                      <p className="text-foreground-faint">No hadiths found in this chapter.</p>
                     </div>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="border-theme bg-card shadow-soft rounded-xl border p-12 text-center">
-                <Book className="text-muted mx-auto mb-4 h-12 w-12" />
-                <h4 className="text-primary mb-2 text-lg font-medium">
+              <div className="shadow-soft rounded-xl border border-border bg-surface-1 p-12 text-center">
+                <Book className="mx-auto mb-4 h-12 w-12 text-foreground-faint" />
+                <h4 className="mb-2 text-lg font-medium text-foreground">
                   Select a Chapter to Begin Reading
                 </h4>
-                <p className="text-muted mb-4">
-                  Expand a category on the left and select a chapter to view its hadiths with
-                  complete text, Arabic content, and grading information.
+                <p className="mb-4 text-foreground-faint">
+                  {showDirectChapterList
+                    ? 'Select a chapter on the left to view its hadiths with complete text and Arabic content.'
+                    : 'Expand a category on the left and select a chapter to view its hadiths with complete text, Arabic content, and grading information.'}
                 </p>
-                <div className="text-muted text-sm">
-                  <p>📖 Each hadith includes:</p>
+                <div className="text-sm text-foreground-faint">
+                  <p className="flex items-center justify-center gap-1.5">
+                    <BookOpen className="h-4 w-4" aria-hidden />
+                    Each hadith includes:
+                  </p>
                   <ul className="mt-2 space-y-1">
                     <li>• Complete English and Arabic text</li>
                     <li>• Chain of narration (Sanad)</li>

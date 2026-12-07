@@ -1,14 +1,12 @@
 'use client'
 
-import { createContext, useContext, useState, ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 
-interface ChapterInfo {
-  volumeId: number
-  category: string
+/** What a reading page tells the TopBar breadcrumb about itself. */
+export interface ChapterInfo {
+  /** Shown as "Vol. N" for multi-volume books; null for single-volume books. */
+  volumeId: number | null
   chapter: string
-  hadithCount: number
-  categoryId?: string
-  chapterInCategoryId?: number
 }
 
 interface ChapterContextType {
@@ -20,12 +18,9 @@ const ChapterContext = createContext<ChapterContextType | undefined>(undefined)
 
 export function ChapterProvider({ children }: { children: ReactNode }) {
   const [chapterInfo, setChapterInfo] = useState<ChapterInfo | null>(null)
+  const value = useMemo(() => ({ chapterInfo, setChapterInfo }), [chapterInfo])
 
-  return (
-    <ChapterContext.Provider value={{ chapterInfo, setChapterInfo }}>
-      {children}
-    </ChapterContext.Provider>
-  )
+  return <ChapterContext.Provider value={value}>{children}</ChapterContext.Provider>
 }
 
 export function useChapter() {

@@ -31,9 +31,8 @@ export interface LoadHandle {
   destroy: () => void
 }
 
-export type PdfLoadSource = string | Uint8Array
-
-export function loadPdf(source: PdfLoadSource): LoadHandle {
+/** Loads a PDF from a URL or from in-memory bytes (an uploaded file). */
+export function loadPdf(source: string | Uint8Array): LoadHandle {
   ensureWorker()
   const task = pdfjsLib.getDocument(
     typeof source === 'string'

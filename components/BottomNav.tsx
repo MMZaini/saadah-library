@@ -75,6 +75,9 @@ export default function BottomNav() {
           <Link
             href="/bookmarks"
             className={tabClass(isBookmarks)}
+            aria-label={
+              totalBookmarkCount > 0 ? `Bookmarks, ${totalBookmarkCount} saved` : 'Bookmarks'
+            }
             aria-current={isBookmarks ? 'page' : undefined}
           >
             <span className="relative">

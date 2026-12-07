@@ -5,7 +5,18 @@ export interface VolumeOption {
 
 export type SelectedVolume = string | number | 'all'
 
-export function makeVolumeOptions(volumes: (string | number)[] | undefined): VolumeOption[] {
+/**
+ * A volume <select>'s string value back as a SelectedVolume: Al-Kāfi's options
+ * are volume numbers (and must stay numbers), other books use volume ids.
+ */
+export function parseVolumeValue(raw: string): SelectedVolume {
+  if (raw === 'all') return 'all'
+  return raw.trim() !== '' && !isNaN(Number(raw)) ? Number(raw) : raw
+}
+
+export function makeVolumeOptions(
+  volumes: readonly (string | number)[] | undefined,
+): VolumeOption[] {
   const vols = Array.isArray(volumes) && volumes.length > 0 ? volumes : []
 
   if (vols.length === 0) {
@@ -22,7 +33,7 @@ export function makeVolumeOptions(volumes: (string | number)[] | undefined): Vol
 }
 
 export function getVolumeLabelForValue(
-  volumes: (string | number)[] | undefined,
+  volumes: readonly (string | number)[] | undefined,
   value: string | number,
 ): string {
   const options = makeVolumeOptions(volumes)

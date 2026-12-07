@@ -7,12 +7,15 @@ import {
   findLocalHadithAcrossBooks,
   getAllLocalStructures,
   getAvailableBookIds,
+  getLocalBookHadiths,
   getLocalBooks,
   getLocalHadith,
   getLocalManifest,
   getLocalRandomHadith,
   getLocalStructure,
+  mergeVolumeStructures,
   searchLocalHadiths,
+  UnknownBookError,
 } from '../lib/data/server-repository'
 
 const SMALL_BOOK = 'Risalat-al-Huquq-Abidin'
@@ -62,9 +65,31 @@ describe('hadith retrieval', () => {
   })
 
   it('serves a random hadith scoped to a book', async () => {
-    const hadith = await getLocalRandomHadith(SMALL_BOOK)
+    const hadith = await getLocalRandomHadith([SMALL_BOOK])
     expect(hadith.bookId).toBe(SMALL_BOOK)
     expect(hadith.id).toBeGreaterThanOrEqual(1)
+  })
+
+  it('serves a random hadith pooled across several books', async () => {
+    const hadith = await getLocalRandomHadith([SMALL_BOOK, GRADED_BOOK])
+    expect([SMALL_BOOK, GRADED_BOOK]).toContain(hadith.bookId)
+    await expect(getLocalRandomHadith(['__proto__'])).rejects.toThrow()
+  })
+
+  it('refuses ids that are not release volumes instead of building paths from them', async () => {
+    await expect(getLocalBookHadiths('../../../../../../package')).rejects.toBeInstanceOf(
+      UnknownBookError,
+    )
+    await expect(getLocalStructure(['../../../../../../package'])).rejects.toBeInstanceOf(
+      UnknownBookError,
+    )
+    await expect(getLocalStructure([SMALL_BOOK, '../../manifest'])).rejects.toBeInstanceOf(
+      UnknownBookError,
+    )
+    const filtered = await filterLocalHadiths(['../../../../../../package'], [], 5)
+    expect(filtered).toEqual({ results: [], total: 0, truncated: false })
+    const searched = await searchLocalHadiths('name', ['../../../../../../package'])
+    expect(searched.total).toBe(0)
   })
 })
 
@@ -96,6 +121,36 @@ describe('book structures', () => {
     const merged = await getLocalStructure([SMALL_BOOK, GRADED_BOOK])
     const single = await getLocalStructure([SMALL_BOOK])
     expect(Object.keys(merged).length).toBeGreaterThanOrEqual(Object.keys(single).length)
+  })
+
+  it('merges uncached volume sets exactly like the generated __merged__ entries', async () => {
+    const all = await getAllLocalStructures()
+    const mergedKeys = Object.keys(all).filter((key) => key.startsWith('__merged__:'))
+    expect(mergedKeys.length).toBeGreaterThan(0)
+
+    for (const key of mergedKeys) {
+      const { volumeIds, structure } = all[key]
+      const perVolume = volumeIds.map((volumeId) => all[volumeId].structure)
+      expect(mergeVolumeStructures(volumeIds, perVolume), key).toEqual(structure)
+    }
+  })
+
+  it('never lets same-titled categories of different volumes overwrite each other', async () => {
+    // Both volumes have a category titled "Content"; volume order must not matter.
+    const uyun = ['Uyun-akhbar-al-Rida-Volume-2-Saduq', 'Uyun-akhbar-al-Rida-Volume-1-Saduq']
+    const all = await getAllLocalStructures()
+    const merged = mergeVolumeStructures(
+      uyun.slice().sort(),
+      uyun
+        .slice()
+        .sort()
+        .map((id) => all[id].structure),
+    )
+    const chapterCount = (structure: typeof merged) =>
+      Object.values(structure).reduce((n, c) => n + Object.keys(c.chapters).length, 0)
+    expect(chapterCount(merged)).toBe(
+      chapterCount(all[uyun[0]].structure) + chapterCount(all[uyun[1]].structure),
+    )
   })
 })
 

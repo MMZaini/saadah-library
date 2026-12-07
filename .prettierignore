@@ -1,6 +1,5 @@
 node_modules
 .next
-.next-build
 out
 build
 coverage

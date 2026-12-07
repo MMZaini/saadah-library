@@ -5,14 +5,8 @@ const nextConfig: NextConfig = {
   // selected tools (narrators, scans) remain root-level routes.
   env: { NEXT_PUBLIC_BASE_PATH: '/read' },
   images: {
-    // Covers are bundled locally and served unoptimized, so no remote image
-    // hosts are needed.
-    // Allow larger image sizes for better quality
-    deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048, 3840],
-    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384, 512, 640, 750, 828, 1080, 1200],
-    // Declare all quality values used by <Image> components (required from Next.js 16)
-    qualities: [75, 95],
-    // Always disable Next.js image optimizer to prevent upstream timeouts and reduce usage
+    // Nothing uses next/image today; keep the optimizer off so adding it
+    // later can't start billing image optimizations by accident.
     unoptimized: true,
   },
   // Performance optimizations
@@ -56,72 +50,13 @@ const nextConfig: NextConfig = {
     },
   }),
   // Redirect the bare domain to the main library. Middleware owns the /read
-  // namespace and legacy tool redirects so the routes work in local Next too.
+  // namespace, the lowercase book URLs and the legacy /read/<tool> redirects
+  // (see tests/routing.test.ts).
   async redirects() {
     return [
       {
         source: '/',
         destination: '/read',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/narrators',
-        destination: '/narrators',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/narrators/:path*',
-        destination: '/narrators/:path*',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/scans',
-        destination: '/scans',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/scans/:path*',
-        destination: '/scans/:path*',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/bookmarks',
-        destination: '/bookmarks',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/read/bookmarks/:path*',
-        destination: '/bookmarks/:path*',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/reads/scans',
-        destination: '/scans',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/reads/scans/:path*',
-        destination: '/scans/:path*',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/reads/bookmarks',
-        destination: '/bookmarks',
-        permanent: true,
-        basePath: false as const,
-      },
-      {
-        source: '/reads/bookmarks/:path*',
-        destination: '/bookmarks/:path*',
         permanent: true,
         basePath: false as const,
       },
@@ -138,6 +73,14 @@ const nextConfig: NextConfig = {
       {
         source: '/data/thaqalayn/:version/runtime/:path*',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+      {
+        // Scanned books never change in place, so let browsers keep them for a
+        // day instead of revalidating tens of MB on every visit to Scans.
+        source: '/pdfs/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
       },
     ]
   },

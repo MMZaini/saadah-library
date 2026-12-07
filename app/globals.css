@@ -1,4 +1,4 @@
-/* Noto Sans Arabic and Space Mono are self-hosted at build time via
+/* Inter, Lora, Merriweather and Noto Sans Arabic are self-hosted at build time via
    next/font/google (see app/layout.tsx) and exposed as CSS variables, so there
    are no runtime Google Fonts requests. */
 
@@ -45,7 +45,7 @@
     --background: #0b0b0b;
     --foreground: #fafafa;
     --foreground-muted: #a1a1aa;
-    --foreground-faint: #52525b;
+    --foreground-faint: #71717a;
 
     --surface-1: #101012;
     --surface-2: #1a1a1c;
@@ -53,7 +53,7 @@
     --border: rgba(255, 255, 255, 0.08);
     --divider: #2a2a2e;
     --input: #151517;
-    --ring: #2a2a2e;
+    --ring: #a1a1aa;
 
     --accent: #22c55e;
     --accent-foreground: #0b0b0b;
@@ -139,9 +139,6 @@ html body[data-scroll-locked] {
 
 /* ── Backward-compat utility classes (used across existing components) ── */
 @layer utilities {
-  .bg-color {
-    background-color: var(--background);
-  }
   .text-primary {
     color: var(--foreground);
   }
@@ -159,30 +156,6 @@ html body[data-scroll-locked] {
   }
   .border-theme {
     border-color: var(--border);
-  }
-  .bg-input {
-    background-color: var(--input);
-  }
-  .text-brand {
-    color: var(--accent);
-  }
-  .bg-accent-primary {
-    background-color: var(--accent);
-  }
-  .bg-accent-secondary {
-    background-color: var(--accent);
-  }
-  .text-accent-primary {
-    color: var(--accent);
-  }
-  .text-accent-secondary {
-    color: var(--accent);
-  }
-  .hover\:bg-hover-color:hover {
-    background-color: var(--surface-2);
-  }
-  .hover\:bg-accent-secondary:hover {
-    background-color: color-mix(in srgb, var(--accent) 85%, black);
   }
 
   .font-arabic {
@@ -223,35 +196,7 @@ html body[data-scroll-locked] {
     box-shadow: 0 2px 8px 0 rgba(0, 0, 0, 0.4);
   }
 
-  .line-clamp-1 {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
-  }
-  .line-clamp-2 {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-  .line-clamp-3 {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-  }
-  .line-clamp-6 {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 6;
-  }
-
   /* Legacy class aliases that some components still reference */
-  .library-title-gradient {
-    color: var(--foreground);
-  }
   .shadow-glow {
     box-shadow: 0 2px 8px 0 rgba(0, 0, 0, 0.4);
   }

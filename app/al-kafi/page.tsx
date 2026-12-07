@@ -1,30 +1,45 @@
 'use client'
 
-import { useState, useEffect, useMemo, lazy, Suspense } from 'react'
-import { alKafiApi, thaqalaynApi, BookInfo } from '@/lib/api'
+import { lazy, Suspense } from 'react'
 import SearchInterface from '@/components/SearchInterface'
-import { useNavigation } from '@/lib/navigation-context'
-import { useServerSearch } from '@/lib/use-server-search'
+import { isSearchableQuery, useServerSearch } from '@/lib/use-server-search'
 import { cn } from '@/lib/utils'
 import { withBasePath } from '@/lib/assets'
 import { getPdfUrlForVolume } from '@/lib/book-pdfs'
-import type { SelectedVolume } from '@/lib/volume-utils'
+import { AL_KAFI_VOLUMES } from '@/lib/books-config'
+import { getCoverForBookId } from '@/lib/books'
+import { useBookBrowseState, type ExploreView } from '@/lib/use-book-browse-state'
+import { useDocumentTitle } from '@/lib/use-document-title'
 import { Badge } from '@/components/ui/badge'
 import { Loader2 } from 'lucide-react'
 
 const AlKafiVolumeExplorer = lazy(() => import('@/components/AlKafiVolumeExplorer'))
-const BookStructureExplorer = lazy(() => import('@/components/AlKafiVolumeStructure'))
+const VolumeStructure = lazy(() => import('@/components/VolumeStructure'))
 const AlKafiBookBrowser = lazy(() => import('@/components/AlKafiBookBrowser'))
 
+// Al-Kāfi's views and routes address volumes by number (/al-kafi/volume/3/…),
+// and the selected number also picks the cover's PDF.
+const AL_KAFI_VOLUME_NUMBERS = AL_KAFI_VOLUMES.map((_, i) => i + 1)
+const AL_KAFI_BOOK_PARAM = AL_KAFI_VOLUMES.join(',')
+const BROWSE_KEY = '/al-kafi'
+// Static, so the header doesn't wait for (or shift after) a books.json fetch.
+const COVER = getCoverForBookId(AL_KAFI_VOLUMES[0])
+
+// Labels describe what the reader sees: a chapter grid, a two-pane tree
+// browser, and a random-hadith picker.
+const VIEW_MODES: { key: ExploreView; label: string; short: string }[] = [
+  { key: 'structure', label: 'Chapters', short: 'Chapters' },
+  { key: 'chapters', label: 'Tree View', short: 'Tree' },
+  { key: 'explorer', label: 'Random Hadith', short: 'Random' },
+]
+
+const exploreFallback = (
+  <div className="flex items-center justify-center py-12">
+    <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
+  </div>
+)
+
 export default function AlKafiPage() {
-  const { restoreScrollPosition, saveScrollPosition } = useNavigation()
-
-  const [bookInfo, setBookInfo] = useState<BookInfo | null>(null)
-  const [viewMode, setViewMode] = useState<'structure' | 'chapters' | 'explorer'>('structure')
-  const [selectedPdfVolume, setSelectedPdfVolume] = useState<SelectedVolume>(1)
-
-  const alKafiBookParam = useMemo(() => alKafiApi.getAlKafiVolumes().join(','), [])
-
   const {
     query,
     results,
@@ -38,43 +53,20 @@ export default function AlKafiPage() {
     clear,
   } = useServerSearch({
     placeholder: 'Search Al-Kāfi…',
-    bookParam: alKafiBookParam,
+    bookParam: AL_KAFI_BOOK_PARAM,
     resetKey: '/al-kafi',
   })
+  useDocumentTitle('Al-Kāfi')
 
-  useEffect(() => {
-    thaqalaynApi
-      .getAllBooks()
-      .then((all) => {
-        const info = all.find((b) => b.bookId === 'Al-Kafi-Volume-1-Kulayni')
-        setBookInfo(info || null)
-      })
-      .catch(() => {})
-  }, [])
+  const exploreVisible = !isSearchableQuery(query) && !filtersOpen
+  const browse = useBookBrowseState({
+    storageKey: BROWSE_KEY,
+    volumes: AL_KAFI_VOLUME_NUMBERS,
+    defaultVolume: 1,
+    exploreVisible,
+  })
 
-  useEffect(() => {
-    const saved = restoreScrollPosition()
-    if (saved > 0) requestAnimationFrame(() => window.scrollTo(0, saved))
-  }, [restoreScrollPosition])
-
-  useEffect(() => {
-    const path = window.location.pathname
-    const save = () => saveScrollPosition(window.scrollY, path)
-    window.addEventListener('beforeunload', save)
-    return () => {
-      window.removeEventListener('beforeunload', save)
-      saveScrollPosition(window.scrollY, path)
-    }
-  }, [saveScrollPosition])
-
-  // Labels describe what the reader sees: a chapter grid, a two-pane tree
-  // browser, and a random-hadith picker.
-  const VIEW_MODES = [
-    { key: 'structure' as const, label: 'Chapters', short: 'Chapters' },
-    { key: 'chapters' as const, label: 'Tree View', short: 'Tree' },
-    { key: 'explorer' as const, label: 'Random Hadith', short: 'Random' },
-  ]
-  const selectedPdfUrl = getPdfUrlForVolume('Al-Kafi', selectedPdfVolume)
+  const selectedPdfUrl = getPdfUrlForVolume('Al-Kafi', browse.volume)
 
   return (
     <div>
@@ -82,7 +74,7 @@ export default function AlKafiPage() {
       <section className="mx-auto mt-6 max-w-5xl px-4 sm:px-6">
         <div className="rounded-lg border border-border bg-surface-1 p-5 sm:p-6">
           <div className="flex items-start gap-5">
-            {bookInfo?.bookCover &&
+            {COVER &&
               (selectedPdfUrl ? (
                 <a
                   href={selectedPdfUrl}
@@ -93,20 +85,22 @@ export default function AlKafiPage() {
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={withBasePath(bookInfo.bookCover)}
-                    alt="Al-Kafi"
+                    src={withBasePath(COVER)}
+                    alt="Al-Kāfi"
+                    width={128}
+                    height={180}
                     className="w-full rounded object-cover transition-opacity hover:opacity-90"
                   />
                 </a>
               ) : (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={withBasePath(bookInfo.bookCover)}
-                    alt="Al-Kāfi"
-                    className="hidden w-32 shrink-0 rounded object-cover md:block"
-                  />
-                </>
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={withBasePath(COVER)}
+                  alt="Al-Kāfi"
+                  width={128}
+                  height={180}
+                  className="hidden w-32 shrink-0 rounded object-cover md:block"
+                />
               ))}
             <div className="min-w-0 flex-1">
               <h1 className="text-2xl font-bold text-foreground sm:text-3xl">
@@ -134,7 +128,6 @@ export default function AlKafiPage() {
         searchQuery={query}
         searchResults={results}
         isSearching={isSearching}
-        onSearch={() => {}}
         onClearSearch={clear}
         searchContext="al-kafi"
         searchError={error}
@@ -146,53 +139,66 @@ export default function AlKafiPage() {
       />
 
       {/* Volume Explorer / Chapter Tree */}
-      {!query && !filtersOpen && (
+      {exploreVisible && (
         <section className="mx-auto mt-6 max-w-5xl px-4 pb-12 sm:px-6">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="text-lg font-semibold text-foreground">Explore</h2>
             <div className="flex rounded-md border border-border bg-surface-1 p-0.5">
-              {VIEW_MODES.map((mode) => (
-                <button
-                  key={mode.key}
-                  onClick={() => setViewMode(mode.key)}
-                  className={cn(
-                    'rounded-[5px] px-3 py-1.5 text-xs font-medium transition-colors',
-                    viewMode === mode.key
-                      ? 'bg-accent text-accent-foreground'
-                      : 'text-foreground-muted hover:text-foreground',
-                  )}
-                >
-                  <span className="sm:hidden">{mode.short}</span>
-                  <span className="hidden sm:inline">{mode.label}</span>
-                </button>
-              ))}
+              {VIEW_MODES.map((mode) => {
+                const active = browse.ready && browse.view === mode.key
+                return (
+                  <button
+                    type="button"
+                    key={mode.key}
+                    onClick={() => browse.setView(mode.key)}
+                    aria-pressed={active}
+                    className={cn(
+                      'rounded-[5px] px-3 py-1.5 text-xs font-medium transition-colors',
+                      active
+                        ? 'bg-accent text-accent-foreground'
+                        : 'text-foreground-muted hover:text-foreground',
+                    )}
+                  >
+                    <span className="sm:hidden">{mode.short}</span>
+                    <span className="hidden sm:inline">{mode.label}</span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
-          <Suspense
-            fallback={
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-6 w-6 animate-spin text-foreground-muted" />
-              </div>
-            }
-          >
-            {viewMode === 'structure' ? (
-              <BookStructureExplorer
-                selectedVolume={selectedPdfVolume}
-                onSelectedVolumeChange={setSelectedPdfVolume}
-              />
-            ) : viewMode === 'chapters' ? (
-              <AlKafiBookBrowser
-                selectedVolume={selectedPdfVolume}
-                onSelectedVolumeChange={setSelectedPdfVolume}
-              />
-            ) : (
-              <AlKafiVolumeExplorer
-                selectedVolume={selectedPdfVolume}
-                onSelectedVolumeChange={setSelectedPdfVolume}
-              />
-            )}
-          </Suspense>
+          {/* The saved view/volume is restored after mount; rendering a view
+              before that would load (and show) the wrong volume first. */}
+          {!browse.ready ? (
+            exploreFallback
+          ) : (
+            <Suspense fallback={exploreFallback}>
+              {browse.view === 'structure' ? (
+                <VolumeStructure
+                  bookId="Al-Kafi"
+                  bookName="Al-Kāfi"
+                  volumes={AL_KAFI_VOLUME_NUMBERS}
+                  baseRoute="/al-kafi"
+                  selectedVolume={browse.volume}
+                  onSelectedVolumeChange={browse.setVolume}
+                  persistKey={BROWSE_KEY}
+                  restoringScroll={browse.restoringScroll}
+                  onReady={browse.onContentReady}
+                />
+              ) : browse.view === 'chapters' ? (
+                <AlKafiBookBrowser
+                  selectedVolume={browse.volume}
+                  onSelectedVolumeChange={browse.setVolume}
+                  persistKey={BROWSE_KEY}
+                />
+              ) : (
+                <AlKafiVolumeExplorer
+                  selectedVolume={browse.volume}
+                  onSelectedVolumeChange={browse.setVolume}
+                />
+              )}
+            </Suspense>
+          )}
         </section>
       )}
     </div>

@@ -16,7 +16,6 @@ package-lock.json
 
 # next.js
 /.next/
-/.next-build/
 /out/
 
 # pdf.js runtime assets copied from node_modules (see scripts/copy-pdf-assets.mjs)

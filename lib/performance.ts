@@ -28,19 +28,35 @@ export const debounce = <T extends (...args: any[]) => any>(
   return debounced as DebouncedFunction<T>
 }
 
-// Throttle utility for scroll events
+// Throttle utility for scroll events: runs on the leading edge, and once more on
+// the trailing edge (with the latest arguments) if calls arrived during the window,
+// so the final event of a burst is never dropped.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const throttle = <T extends (...args: any[]) => any>(
   func: T,
   limit: number,
 ): ((...args: Parameters<T>) => void) => {
-  let inThrottle: boolean
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pendingArgs: Parameters<T> | null = null
+
+  const startWindow = () => {
+    timer = setTimeout(() => {
+      timer = null
+      if (pendingArgs) {
+        const args = pendingArgs
+        pendingArgs = null
+        func(...args)
+        startWindow()
+      }
+    }, limit)
+  }
 
   return (...args: Parameters<T>) => {
-    if (!inThrottle) {
-      func(...args)
-      inThrottle = true
-      setTimeout(() => (inThrottle = false), limit)
+    if (timer) {
+      pendingArgs = args
+      return
     }
+    func(...args)
+    startWindow()
   }
 }

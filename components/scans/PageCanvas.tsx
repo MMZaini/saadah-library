@@ -7,8 +7,11 @@ import { pdfRenderScheduler, RENDER_PRIORITY } from '@/lib/pdf-render-queue'
 import { isConstrainedDevice } from '@/lib/device'
 import type { Highlight } from '@/lib/scan-export'
 import {
+  capCanvasScale,
   reportPdfRenderError,
   scanViewerFitWidth,
+  SCAN_CANVAS_MAX_PIXELS,
+  SCAN_CANVAS_MAX_PIXELS_CONSTRAINED,
   SCAN_VIEWER_BASE_SCALE as DISPLAY_BASE_SCALE, // 100% now matches the old 80% view.
 } from '@/lib/scan-viewer'
 import { cn } from '@/lib/utils'
@@ -20,14 +23,24 @@ const FALLBACK_ASPECT = 1.4 // assumed page height/width before real dims load
 // while another page's highlight is being dragged.
 const NO_HIGHLIGHTS: Highlight[] = []
 
-// Mobile Safari caps total canvas memory, so on constrained devices we (a) render
-// far fewer pages ahead of the viewport, (b) cap the device-pixel-ratio, and (c)
-// cap each canvas's backing-store area. Together these keep peak canvas memory
-// well under the budget that otherwise makes scanned pages render white.
+// Canvas memory is bounded on every device: each canvas's backing store is
+// capped, and pages far from the viewport give theirs back (re-rendering before
+// they scroll into view again). Mobile Safari caps total canvas memory hardest,
+// so constrained devices also (a) render far fewer pages ahead of the viewport,
+// (b) cap the device-pixel-ratio, and (c) use a much smaller per-canvas cap —
+// otherwise scanned pages render white there.
 const CONSTRAINED = isConstrainedDevice()
 const RENDER_ROOT_MARGIN = CONSTRAINED ? '200px 0px' : '700px 0px'
+// Well beyond the render margin, so pages near the viewport never blank on return.
+const RELEASE_ROOT_MARGIN = CONSTRAINED ? '1000px 0px' : '2500px 0px'
 const MAX_RENDER_DPR = 2 // plenty sharp for a bilevel scan; halves backing-store size vs DPR 3
-const MAX_CANVAS_PIXELS = 4_000_000 // ceiling on a single output canvas (constrained devices)
+const MAX_CANVAS_PIXELS = CONSTRAINED ? SCAN_CANVAS_MAX_PIXELS_CONSTRAINED : SCAN_CANVAS_MAX_PIXELS
+
+/** Gives a canvas's backing store back to the browser. */
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0
+  canvas.height = 0
+}
 
 export type ScanTool = 'draw' | 'underline' | 'select'
 
@@ -86,6 +99,10 @@ const PageView = memo(function PageView({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const isActiveRef = useRef(isActive)
   isActiveRef.current = isActive
+  // What the visible canvas currently shows (null = blank / released).
+  const renderedRef = useRef<{ doc: PDFDocumentProxy; scale: number } | null>(null)
+  // False while the page is beyond the release margin.
+  const retainedRef = useRef(true)
 
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null)
   const [inView, setInView] = useState(false)
@@ -123,27 +140,67 @@ const PageView = memo(function PageView({
 
   // Reserve realistic space before the real dimensions arrive so the viewport
   // observer stays accurate (collapsed pages would all read as "in view").
-  const reserved =
-    display ?? (fitWidth ? { w: fitWidth * displayZoom * DISPLAY_BASE_SCALE, h: 0 } : null)
-  const reservedHeight = display ? display.h : reserved ? reserved.w * FALLBACK_ASPECT : 0
+  const reservedWidth = display
+    ? display.w
+    : fitWidth
+      ? fitWidth * displayZoom * DISPLAY_BASE_SCALE
+      : 0
+  const reservedHeight = display ? display.h : reservedWidth * FALLBACK_ASPECT
 
-  // Only decode/render pages near the viewport.
+  // Only decode/render pages near the viewport, and release the canvas memory of
+  // pages that have scrolled far away.
   useEffect(() => {
     const el = sectionRef.current
-    if (!el) return
-    const io = new IntersectionObserver(
+    const canvas = canvasRef.current
+    if (!el || !canvas) return
+    const root = el.closest('[data-page-scroll]')
+    const release = () => {
+      releaseCanvas(canvas)
+      renderedRef.current = null
+    }
+    const renderObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) setInView(entry.isIntersecting)
       },
-      { root: el.closest('[data-page-scroll]'), rootMargin: RENDER_ROOT_MARGIN },
+      { root, rootMargin: RENDER_ROOT_MARGIN },
     )
-    io.observe(el)
-    return () => io.disconnect()
+    const releaseObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          retainedRef.current = entry.isIntersecting
+          if (!entry.isIntersecting) release()
+        }
+      },
+      { root, rootMargin: RELEASE_ROOT_MARGIN },
+    )
+    renderObserver.observe(el)
+    releaseObserver.observe(el)
+    return () => {
+      renderObserver.disconnect()
+      releaseObserver.disconnect()
+      release()
+    }
   }, [])
 
   // Paint the page (at the debounced render zoom) once it is near the viewport.
   useEffect(() => {
     if (!inView || !dims || !fitWidth) return
+    const displayScale = (fitWidth / dims.width) * renderZoom * DISPLAY_BASE_SCALE
+    const rawDpr = window.devicePixelRatio || 1
+    const dpr = CONSTRAINED ? Math.min(rawDpr, MAX_RENDER_DPR) : rawDpr
+    // Keep the backing store under the per-canvas budget. The page reflows to its
+    // CSS size regardless, so this only trades a little sharpness for a canvas
+    // that actually paints (and doesn't hold hundreds of MB at high zoom).
+    const renderScale = capCanvasScale(
+      dims.width,
+      dims.height,
+      displayScale * dpr,
+      MAX_CANVAS_PIXELS,
+    )
+    const rendered = renderedRef.current
+    // Scrolling back within the margin needn't repaint a canvas that still holds it.
+    if (rendered && rendered.doc === doc && rendered.scale === renderScale) return
+
     const controller = new AbortController()
     let task: RenderTask | null = null
 
@@ -156,22 +213,30 @@ const PageView = memo(function PageView({
             page.cleanup()
             return
           }
-          const displayScale = (fitWidth / dims.width) * renderZoom * DISPLAY_BASE_SCALE
-          const rawDpr = window.devicePixelRatio || 1
-          const dpr = CONSTRAINED ? Math.min(rawDpr, MAX_RENDER_DPR) : rawDpr
-          let renderScale = displayScale * dpr
-          // Keep the backing store under mobile Safari's per-canvas budget. The
-          // page reflows to its CSS size regardless, so this only trades a little
-          // sharpness for a canvas that actually paints instead of going white.
-          if (CONSTRAINED) {
-            const area = renderScale * dims.width * (renderScale * dims.height)
-            if (area > MAX_CANVAS_PIXELS) renderScale *= Math.sqrt(MAX_CANVAS_PIXELS / area)
-          }
+          // A canvas already showing this page (e.g. at the previous zoom) keeps
+          // it on screen while the new render draws off-screen, then swaps in; a
+          // blank canvas has nothing to keep, so it is painted directly.
+          const scratch = renderedRef.current ? document.createElement('canvas') : null
           try {
-            task = renderPage(page, canvas, renderScale)
+            task = renderPage(page, scratch ?? canvas, renderScale)
             signal?.addEventListener('abort', () => task?.cancel(), { once: true })
             await task.promise
+            if (signal?.aborted) return
+            if (!retainedRef.current) {
+              // Released while rendering: don't repopulate a far-off canvas.
+              releaseCanvas(canvas)
+              renderedRef.current = null
+              return
+            }
+            if (scratch) {
+              // Resizing clears the canvas, so copy in the same task: no blank frame.
+              canvas.width = scratch.width
+              canvas.height = scratch.height
+              canvas.getContext('2d')?.drawImage(scratch, 0, 0)
+            }
+            renderedRef.current = { doc, scale: renderScale }
           } finally {
+            if (scratch) releaseCanvas(scratch)
             page?.cleanup()
             page = null
           }
@@ -198,7 +263,7 @@ const PageView = memo(function PageView({
         'relative h-fit transition-shadow',
         isActive && 'ring-2 ring-foreground-muted/60 ring-offset-4 ring-offset-surface-1',
       )}
-      style={reserved ? { width: reserved.w, height: reservedHeight } : undefined}
+      style={reservedWidth ? { width: reservedWidth, height: reservedHeight } : undefined}
       aria-label={`Page ${pageNum}`}
     >
       <canvas
@@ -264,7 +329,10 @@ export default function PageCanvas({
 
   return (
     <div ref={scrollRef} data-page-scroll className="min-h-0 flex-1 overflow-auto bg-surface-1 p-6">
-      <div className="flex w-full flex-col items-center gap-8">
+      {/* At least as wide as the viewer (narrow pages stay centred) and as wide as
+          the widest page, so a zoomed page overflows only to the scrollable right
+          instead of equally past the unreachable left edge. */}
+      <div className="flex w-max min-w-full flex-col items-center gap-8">
         {pageNums.map((pageNum) => (
           <PageView
             key={pageNum}
