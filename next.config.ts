@@ -1,9 +1,18 @@
+import { existsSync } from 'node:fs'
 import type { NextConfig } from 'next'
+
+// Where /pdfs/* is served from: '' (this app's own public/pdfs) unless the build
+// dropped that folder because the separate scan host has the same files. Going by
+// the folder keeps routing and bundling in agreement for every build.
+// See scripts/scans/prune-bundled-scans.mjs.
+const scanPdfOrigin = existsSync('public/pdfs')
+  ? ''
+  : (process.env.SCAN_PDF_ORIGIN ?? '').trim().replace(/\/+$/, '')
 
 const nextConfig: NextConfig = {
   // The library stays canonical under /read through middleware rewrites while
   // selected tools (narrators, scans) remain root-level routes.
-  env: { NEXT_PUBLIC_BASE_PATH: '/read' },
+  env: { NEXT_PUBLIC_BASE_PATH: '/read', SCAN_PDF_ORIGIN: scanPdfOrigin },
   images: {
     // Nothing uses next/image today; keep the optimizer off so adding it
     // later can't start billing image optimizations by accident.

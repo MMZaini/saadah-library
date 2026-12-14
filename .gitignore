@@ -24,6 +24,9 @@ package-lock.json
 # production
 /build
 
+# scan-host build output (see scripts/scans/build-host.mjs)
+/scans-host/dist/
+
 # generated data diagnostics
 /data/thaqalayn/crawls/
 /data/thaqalayn/releases/*/crawl/

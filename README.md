@@ -116,6 +116,28 @@ Data quality notes:
 - `data/thaqalayn/RECONSTRUCTIONS.md` records known reconstruction decisions and source cleanup notes.
 - `scripts/data/check-runtime.mjs` guards against reintroducing runtime calls to Thaqalayn API hosts.
 
+## Scanned PDFs
+
+The scanned books in `public/pdfs` are about 1 GB. Vercel stores the full static output of every
+deployment it retains, so bundling them made each deployment 1.2 GB and eight retained
+deployments filled the Hobby plan's 10 GB of Deployment Storage.
+
+They are therefore hosted once, by a second Vercel project built from this same repository:
+
+- **Scan host** - root directory `scans-host`, configured by `scans-host/vercel.json`. It publishes
+  `public/pdfs` and skips its build unless the PDFs (or that config) changed. Its production URL
+  must be public, and `SCAN_PDF_ORIGIN` must be set here too: the skip check compares against that
+  URL, and if it cannot read it, every push stores another 1 GB copy.
+- **App** - with `SCAN_PDF_ORIGIN` set to the scan host's public URL, `prebuild` drops `public/pdfs`
+  from the Vercel build and `middleware.ts` proxies `/pdfs/*` there. Public URLs do not change.
+
+The app only drops the PDFs after checking that the host serves exactly the same files. If
+`SCAN_PDF_ORIGIN` is unset, or the host is unreachable, protected or out of date, they are bundled
+as before (look for `[scans]` in the build log). Local development always uses `public/pdfs`.
+
+To add or replace a PDF, commit it to `public/pdfs` as usual. Both projects build from that push, so
+that one app deployment may still bundle the PDFs; the next one will not.
+
 ## License & Ethics
 
 The project is intended as a charitable, educational resource. If parts of the repository are published under a specific license, they will be noted in their respective directories. If you need specific licensing or permission information for a given text or translation, please check the source files or contact the maintainers.

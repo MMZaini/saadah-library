@@ -16,6 +16,14 @@ function redirectTo(req: NextRequest, pathname: string, status = 308) {
   return NextResponse.redirect(url, status)
 }
 
+// Scanned PDFs may live on a separate host (see next.config.ts). Proxy them so the
+// browser still sees same-origin /read/pdfs/* URLs; null means serve public/pdfs.
+function rewriteToScanHost(pathname: string) {
+  const origin = process.env.SCAN_PDF_ORIGIN
+  if (!origin || !pathname.startsWith('/pdfs/')) return null
+  return NextResponse.rewrite(new URL(pathname, origin))
+}
+
 function isKnownBookSlug(slug: string | undefined): boolean {
   return Boolean(slug && KNOWN_BOOK_SLUGS.has(slug.toLowerCase()))
 }
@@ -65,8 +73,11 @@ export function middleware(req: NextRequest) {
 
     const url = nextUrl.clone()
     url.pathname = readSegments.length ? `/${readSegments.join('/')}` : '/'
-    return NextResponse.rewrite(url)
+    return rewriteToScanHost(url.pathname) ?? NextResponse.rewrite(url)
   }
+
+  const scanRewrite = rewriteToScanHost(pathname)
+  if (scanRewrite) return scanRewrite
 
   // These sections are real root routes.
   if (ROOT_CLEAN_SECTIONS.has(firstLower ?? '')) return NextResponse.next()

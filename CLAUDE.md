@@ -49,6 +49,7 @@ output must receive a semantic content review before either pointer is treated a
 - **The library lives under `/read`, but it is NOT a Next `basePath`.** `middleware.ts` rewrites `/read/*` to the real app/public paths (and lowercases known book slugs); `next.config.ts` only sets `env.NEXT_PUBLIC_BASE_PATH='/read'`. So nothing adds the prefix automatically: every library URL — `next/link` hrefs, `router.push`, raw anchors, share links, client `fetch`es of `/api` and `/data` — must go through `withBasePath()` (`lib/assets.ts`). `/narrators`, `/scans` and `/bookmarks` are root-level routes with **no** prefix (middleware 308-redirects `/read/<tool>` to them).
 - **Import alias `@/*` maps to repo root** (e.g. `@/lib/api`, `@/components/...`).
 - **ESLint runs during `yarn build`.** `next.config.ts` sets `eslint.dirs: ['app', 'components', 'lib']` (no `ignoreDuringBuilds`), so the build fails on lint errors (warnings pass). `yarn lint` covers the same dirs.
+- **Scanned PDFs (`public/pdfs`, ~1 GB) must stay out of app deployments.** Vercel stores every retained deployment in full (10 GB Hobby cap). With `SCAN_PDF_ORIGIN` set, `prebuild` drops the folder and `middleware.ts` proxies `/pdfs/*` to a second Vercel project (`scans-host/`). See "Scanned PDFs" in README.md; keep other large static files out of `public/` too.
 - **Build output goes to `.next`** (no `distDir` override; `build` is plain `next build`). `.next` is gitignored and not tracked.
 
 ## Architecture
