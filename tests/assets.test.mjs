@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { afterEach, describe, expect, it } from 'vitest'
+import manifest from '../app/manifest.ts'
 import { getAllKnownPdfPaths, getPdfPathForVolume } from '../lib/book-pdfs.ts'
 import {
   getAllKhoeiRijalPdfPaths,
@@ -63,6 +65,39 @@ describe('stripBasePath', () => {
     delete process.env.NEXT_PUBLIC_BASE_PATH
 
     expect(stripBasePath('/read/al-kafi')).toBe('/read/al-kafi')
+  })
+})
+
+describe('library icons', () => {
+  it('serves correctly sized home-screen icons under the library path', async () => {
+    process.env.NEXT_PUBLIC_BASE_PATH = '/read'
+    const { start_url, icons } = manifest()
+    expect(start_url).toBe('/read')
+    expect(icons.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']))
+    expect(icons.some((icon) => icon.purpose === 'maskable')).toBe(true)
+
+    for (const icon of icons) {
+      expect(icon.src).toMatch(/^\/read\/icons\//)
+      const image = await loadImage(join(repoRoot, 'public', stripBasePath(icon.src)))
+      expect(`${image.width}x${image.height}`).toBe(icon.sizes)
+    }
+  })
+
+  it('keeps a single solid ink color inside transparent icons', async () => {
+    for (const icon of manifest().icons.filter((icon) => !icon.purpose)) {
+      const image = await loadImage(join(repoRoot, 'public', stripBasePath(icon.src)))
+      const { width, height } = image
+      const ctx = createCanvas(width, height).getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      const { data } = ctx.getImageData(0, 0, width, height)
+      expect(data[3]).toBe(0)
+      const colors = new Set()
+      for (let i = 0; i < data.length; i += 4) {
+        // Ignore antialiased edges, where premultiplication can round the RGB values.
+        if (data[i + 3] === 255) colors.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2])
+      }
+      expect([...colors]).toEqual([0x115722])
+    }
   })
 })
 

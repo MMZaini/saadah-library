@@ -41,8 +41,13 @@ export default function Footer() {
       <div className="border border-border bg-surface-1">
         <div className="grid gap-6 px-5 py-6 sm:px-8 sm:py-8 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(0,1.3fr)] md:gap-10">
           <div>
-            <p className="font-arabic text-xl font-bold text-foreground">مكتبة السعادة</p>
-            <p className="mt-1 text-sm font-semibold text-foreground">Saadah Library</p>
+            <div className="flex items-center gap-3">
+              <span aria-hidden className="library-mark h-12 w-12" />
+              <div>
+                <p className="font-arabic text-xl font-bold text-foreground">مكتبة السعادة</p>
+                <p className="mt-1 text-sm font-semibold text-foreground">Saadah Library</p>
+              </div>
+            </div>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-foreground-muted">
               A free, non-profit library of classical Shīʿī ḥadīth collections, in Arabic and
               English.

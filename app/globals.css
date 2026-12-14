@@ -145,6 +145,12 @@ html body[data-scroll-locked] {
   .page-frame {
     @apply mx-auto max-w-6xl px-4 sm:px-6;
   }
+
+  /* Use the favicon silhouette with the app's own theme, independent of the OS. */
+  .library-mark {
+    @apply shrink-0 bg-[#115722] dark:bg-accent;
+    mask: url('/read/icon.svg') center / contain no-repeat;
+  }
 }
 
 /* ── Backward-compat utility classes (used across existing components) ── */

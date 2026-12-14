@@ -183,14 +183,15 @@ export default function TopBar() {
     <header className="sticky top-0 z-50 shadow-[0_1px_0_0_var(--border)] backdrop-blur">
       {/* The site frame (.page-frame in globals.css), shared with the pages that
           line up with the bar. */}
-      <div className="page-frame flex h-14 items-center gap-3">
+      <div className="page-frame flex h-14 items-center gap-2 sm:gap-3">
         {/* Brand — always the first item so it sits in the same place on every page. */}
         <Link
           href={withBasePath('/')}
           onClick={handleTitleClick}
-          className="shrink-0 font-arabic text-lg font-bold tracking-tight sm:text-xl"
+          className="flex shrink-0 items-center gap-1 font-arabic text-lg font-bold tracking-tight sm:gap-2 sm:text-xl"
         >
-          مكتبة السعادة
+          <span aria-hidden className="library-mark h-8 w-8 sm:h-9 sm:w-9" />
+          <span className="max-[359px]:sr-only">مكتبة السعادة</span>
         </Link>
 
         {/* Breadcrumb (sm+) — takes the free space and truncates, so it never
