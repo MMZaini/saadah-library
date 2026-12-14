@@ -1,4 +1,5 @@
 import './globals.css'
+import type { Metadata } from 'next'
 import { Inter, Lora, Merriweather, Noto_Sans_Arabic } from 'next/font/google'
 import ClientProviders from '@/components/ClientProviders'
 import TopBar from '@/components/TopBar'
@@ -41,9 +42,14 @@ const notoSansArabic = Noto_Sans_Arabic({
   display: 'swap',
 })
 
-export const metadata = {
+export const metadata: Metadata = {
+  metadataBase: new URL('https://www.saadah.org'),
   title: 'Saadah Library',
   description: 'Saadah Library - The Comprehensive Shia Library',
+  openGraph: {
+    type: 'website',
+    siteName: 'Saadah Library',
+  },
   robots: { index: true, follow: true },
   other: {
     google: 'notranslate',
