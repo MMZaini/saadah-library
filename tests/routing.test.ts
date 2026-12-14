@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { middleware } from '@/middleware'
 
 function request(path: string) {
@@ -63,5 +63,36 @@ describe('root-level section routing', () => {
     const response = middleware(request('/read/Al-Kafi/Volume/1?x=1'))
     expect(response?.status).toBe(301)
     expect(response?.headers.get('location')).toBe('http://localhost/read/al-kafi/volume/1?x=1')
+  })
+})
+
+describe('scanned PDF routing', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const PDF = '/pdfs/books/al-kafi/volume-1.pdf'
+
+  it('serves PDFs from the app itself when no scan host is in use', () => {
+    vi.stubEnv('SCAN_PDF_ORIGIN', '')
+    const prefixed = middleware(request(`/read${PDF}`))
+    expect(prefixed?.headers.get('x-middleware-rewrite')).toBe(`http://localhost${PDF}`)
+    expect(middleware(request(PDF))).toBeUndefined()
+  })
+
+  it('proxies prefixed and root PDF URLs to the scan host', () => {
+    vi.stubEnv('SCAN_PDF_ORIGIN', 'https://scans.example')
+    for (const path of [`/read${PDF}`, PDF]) {
+      const res = middleware(request(path))
+      expect(res?.headers.get('x-middleware-rewrite')).toBe(`https://scans.example${PDF}`)
+    }
+  })
+
+  it('leaves everything else on the app, including the pdf.js assets under /pdf', () => {
+    vi.stubEnv('SCAN_PDF_ORIGIN', 'https://scans.example')
+    const worker = middleware(request('/read/pdf/pdf.worker.min.mjs'))
+    expect(worker?.headers.get('x-middleware-rewrite')).toBe(
+      'http://localhost/pdf/pdf.worker.min.mjs',
+    )
+    const book = middleware(request('/read/al-kafi'))
+    expect(book?.headers.get('x-middleware-rewrite')).toBe('http://localhost/al-kafi')
   })
 })
