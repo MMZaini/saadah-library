@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
@@ -69,6 +69,20 @@ describe('stripBasePath', () => {
 })
 
 describe('library icons', () => {
+  it('keeps the shared SVG dark green on a light backing at tab and app sizes', async () => {
+    const svg = await readFile(join(repoRoot, 'app/icon.svg'), 'utf8')
+    // The canvas renderer doesn't evaluate the browser's dark-mode media query.
+    expect(svg).not.toContain('prefers-color-scheme')
+    const image = await loadImage(Buffer.from(svg))
+    for (const size of [16, 32, 36, 48]) {
+      const ctx = createCanvas(size, size).getContext('2d')
+      ctx.drawImage(image, 0, 0, size, size)
+      const center = size / 2
+      expect([...ctx.getImageData(center, center, 1, 1).data]).toEqual([17, 87, 34, 255])
+      expect([...ctx.getImageData(1, center, 1, 1).data]).toEqual([250, 250, 250, 255])
+    }
+  })
+
   it('serves correctly sized home-screen icons under the library path', async () => {
     process.env.NEXT_PUBLIC_BASE_PATH = '/read'
     const { start_url, icons } = manifest()
