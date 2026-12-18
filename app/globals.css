@@ -146,10 +146,10 @@ html body[data-scroll-locked] {
     @apply mx-auto max-w-6xl px-4 sm:px-6;
   }
 
-  /* Use the favicon silhouette with the app's own theme, independent of the OS. */
+  /* Keep the header, footer and favicon on the same full-colour artwork. */
   .library-mark {
-    @apply shrink-0 bg-[#115722] dark:bg-accent;
-    mask: url('/read/icon.svg') center / contain no-repeat;
+    @apply shrink-0;
+    background: url('./icon.svg') center / contain no-repeat;
   }
 }
 

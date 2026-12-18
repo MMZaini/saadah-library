@@ -1,10 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254">
-  <style>
-    svg { fill: #115722 }
-    @media (prefers-color-scheme: dark) {
-      svg { fill: #22c55e }
-    }
-  </style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-93 -93 1440 1440" fill="#115722">
+  <rect x="-93" y="-93" width="1440" height="1440" rx="300" fill="#fafafa"/>
   <path d="M613 280V101a17 17 0 1 1 28 0v21
     C712 99 738 172 810 132V239C751 289 713 214 641 240V280
     C641 413 983 449 983 740Q983 782 968 821
