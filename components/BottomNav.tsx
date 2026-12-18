@@ -59,8 +59,9 @@ export default function BottomNav() {
 
       <nav
         aria-label="Primary"
-        // See-through with a backdrop blur, matching the TopBar.
-        className="fixed inset-x-0 bottom-0 z-50 border-t border-border pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        // See-through with a grayscale backdrop blur, matching the TopBar (see
+        // the note there on why the backdrop is grayscale).
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-border pb-[env(safe-area-inset-bottom)] backdrop-blur backdrop-grayscale md:hidden"
       >
         <div className="flex h-16 items-stretch">
           <Link
