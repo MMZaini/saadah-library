@@ -68,7 +68,8 @@ export default function Footer() {
             </ul>
           </nav>
 
-          <div>
+          {/* Hidden below md, where the footer keeps to the brand block. */}
+          <div className="hidden md:block">
             <h2 className={headingClass}>Sources</h2>
             <ul className="mt-3 space-y-2 text-sm text-foreground-muted">
               <li>
@@ -87,10 +88,9 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 border-t border-border px-5 py-4 text-xs text-foreground-faint sm:px-8 md:flex-row md:items-center md:justify-between md:gap-4">
-          <p>Free and non-profit · No ads, no sign-up</p>
-          <p>Bookmarks and settings are saved on this device only</p>
-        </div>
+        <p className="border-t border-border px-5 py-4 text-xs text-foreground-faint sm:px-8">
+          Free and non-profit
+        </p>
       </div>
     </footer>
   )
