@@ -69,7 +69,7 @@ describe('stripBasePath', () => {
 })
 
 describe('library icons', () => {
-  it('keeps the shared SVG dark green on a light backing at tab and app sizes', async () => {
+  it('keeps the shared SVG dark green on transparent backgrounds at tab and app sizes', async () => {
     const svg = await readFile(join(repoRoot, 'app/icon.svg'), 'utf8')
     // The canvas renderer doesn't evaluate the browser's dark-mode media query.
     expect(svg).not.toContain('prefers-color-scheme')
@@ -79,7 +79,8 @@ describe('library icons', () => {
       ctx.drawImage(image, 0, 0, size, size)
       const center = size / 2
       expect([...ctx.getImageData(center, center, 1, 1).data]).toEqual([17, 87, 34, 255])
-      expect([...ctx.getImageData(1, center, 1, 1).data]).toEqual([250, 250, 250, 255])
+      // Sample beside the dome because a rounded tile also has transparent corners.
+      expect(ctx.getImageData(1, center, 1, 1).data[3]).toBe(0)
     }
   })
 
@@ -97,9 +98,12 @@ describe('library icons', () => {
     }
   })
 
-  it('keeps a single solid ink color inside transparent icons', async () => {
-    for (const icon of manifest().icons.filter((icon) => !icon.purpose)) {
-      const image = await loadImage(join(repoRoot, 'public', stripBasePath(icon.src)))
+  it('keeps the fallback favicon and standard PNG icons dark green and transparent', async () => {
+    const pngs = manifest()
+      .icons.filter((icon) => !icon.purpose)
+      .map((icon) => join(repoRoot, 'public', stripBasePath(icon.src)))
+    for (const file of [join(repoRoot, 'app/favicon.ico'), ...pngs]) {
+      const image = await loadImage(file)
       const { width, height } = image
       const ctx = createCanvas(width, height).getContext('2d')
       ctx.drawImage(image, 0, 0)
