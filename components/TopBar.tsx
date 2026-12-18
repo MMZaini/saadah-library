@@ -177,10 +177,17 @@ export default function TopBar() {
 
   return (
     // The bar is intentionally see-through: only the backdrop blur separates it
-    // from the content scrolling underneath. Its hairline is a shadow rather than
-    // a border so the bar is exactly h-14 (3.5rem), which the full-height views
-    // (Scans, the narrator PDF) subtract from 100dvh.
-    <header className="sticky top-0 z-50 shadow-[0_1px_0_0_var(--border)] backdrop-blur">
+    // from the content scrolling underneath. The backdrop is also grayscale. On
+    // Windows, text is drawn with ClearType's coloured subpixel fringes, and the
+    // blur smeared them into a warm beige/brown tint on white and grey text.
+    // Known trade-offs, accepted on purpose: colour under the bar (book covers)
+    // shows grey, and with this filter Chrome on Windows was seen to draw all
+    // page text with grayscale antialiasing instead of ClearType (other
+    // Chromium browsers likely do too). The BottomNav does the same.
+    // The hairline is a shadow rather than a border so the bar is exactly h-14
+    // (3.5rem), which the full-height views (Scans, the narrator PDF) subtract
+    // from 100dvh.
+    <header className="sticky top-0 z-50 shadow-[0_1px_0_0_var(--border)] backdrop-blur backdrop-grayscale">
       {/* The site frame (.page-frame in globals.css), shared with the pages that
           line up with the bar. */}
       <div className="page-frame flex h-14 items-center gap-2 sm:gap-3">
